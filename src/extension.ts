@@ -11,10 +11,11 @@ import { ConfigStorage } from './catalog/configStorage';
 import { execFile } from 'child_process';
 import { toggleCommentCommand } from './commands/commentCommand';
 import { SqlDiagnosticsManager } from './diagnostics/diagnosticsManager';
+import { DuckLakeDiagnosticsCodeActionProvider } from './providers/diagnosticsCodeActionProvider';
 
 // Registered completion trigger characters: delimiters and alphanumeric typing (excluding newline and space)
 export const TRIGGER_CHARACTERS = [
-  '.', ',', '(', '"', "'", '`', '_',
+  '.', ',', '(', '"', "'", '`', '_', '~', '!', '*',
   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
   'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
@@ -58,6 +59,13 @@ export function activate(context: vscode.ExtensionContext) {
   const hoverProvider = vscode.languages.registerHoverProvider(
     pythonSelectors,
     new DuckLakeHoverProvider(schemaManager)
+  );
+
+  // Offer catalog-backed quick fixes for unknown tables and qualified columns.
+  const diagnosticsCodeActionProvider = vscode.languages.registerCodeActionsProvider(
+    pythonSelectors,
+    new DuckLakeDiagnosticsCodeActionProvider(schemaManager),
+    { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
   );
 
   // Commands
@@ -376,6 +384,7 @@ con.sql("SHOW TABLES;").show()
     treeView,
     completionProvider,
     hoverProvider,
+    diagnosticsCodeActionProvider,
     toggleCommentCommandRegistration,
     refreshCommand,
     testConnectionCommand,

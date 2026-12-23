@@ -23,7 +23,7 @@ export interface ExtractedTableRef {
 }
 
 export interface CatalogLookupAdapter {
-  findTable: (nameOrAlias: string) => { name: string; columns: { name: string }[] } | undefined;
+  findTable: (nameOrAlias: string) => { name: string; fullName?: string; columns: { name: string }[] } | undefined;
   isConnected: boolean;
   hasTables: boolean;
 }
@@ -123,7 +123,8 @@ export class SchemaValidator {
         diagnostics.push({
           range: new vscode.Range(startPos, endPos),
           message: `Table '${tableRef.rawName}' does not exist in DuckLake catalog`,
-          severity: vscode.DiagnosticSeverity.Warning
+          severity: vscode.DiagnosticSeverity.Warning,
+          code: 'ducklake.missingTable'
         });
       }
     }
@@ -165,7 +166,8 @@ export class SchemaValidator {
           diagnostics.push({
             range: new vscode.Range(startPos, endPos),
             message: `Column '${qCol.column}' does not exist on table '${tableMeta.name}'`,
-            severity: vscode.DiagnosticSeverity.Warning
+            severity: vscode.DiagnosticSeverity.Warning,
+            code: `ducklake.missingColumn:${encodeURIComponent(tableMeta.fullName || tableMeta.name)}`
           });
         }
       }

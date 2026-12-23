@@ -24,11 +24,16 @@ A high-performance VS Code extension designed specifically for **DuckLake / Duck
   - **Columns & Data Types**:
     - Dot completion: Typing `u.` or `lake_users.` suggests only columns belonging to that table or alias!
     - General column completion: Suggests columns from tables referenced in your query.
-  - **DuckDB Lakehouse Functions**: Snippets and completions for `read_parquet(...)`, `read_csv(...)`, `date_trunc(...)`, `list_transform(...)`, `quantile_cont(...)`, etc.
+  - **DuckDB 2.0 Functions**: Completion items for every function and alias in the List, Map, Numeric, Pattern Matching, Regular Expressions, Struct, Text, Time, Timestamp with Time Zone, Utility, and Window Functions references. Snippets follow documented signatures and leave optional `OVER` clauses out of window function insertions.
+  - **SQL Expressions**: Includes `DISTINCT ON`, `CASE WHEN`, and pattern operators such as `GLOB` and `SIMILAR TO`.
 
 - **🔍 Rich Hover Documentation**:
   - Hover over any table to view its full schema, column types, and descriptions in a formatted Markdown table.
   - Hover over any column to see its data type, nullability, default value, and parent table.
+- **🩺 SQL Diagnostics & Quick Fixes**:
+  - Reports common syntax issues and unknown catalog tables or qualified columns inside Python and Jupyter SQL strings.
+  - Offers catalog-backed quick fixes for close table and column name matches.
+  - Excludes function and class docstrings from SQL diagnostics, including when smart SQL detection is disabled.
 
 - **🔌 Direct PostgreSQL Catalog Integration**:
   - Connects directly to the PostgreSQL database hosting the DuckLake catalog via `pg`.
@@ -85,7 +90,7 @@ You can still customize general extension behavior in VS Code `settings.json`:
 | `ducklake.catalogSchemas` | array | `["public", "main"]` | List of catalog schemas to scan. |
 | `ducklake.autoRefreshMinutes` | number | `10` | Auto-refresh interval in minutes (0 to disable). |
 | `ducklake.enableSmartHeuristic` | boolean | `true` | Detect SQL inside triple quotes automatically. |
-| `ducklake.suggestDuckDBFunctions` | boolean | `true` | Suggest DuckDB window, list, and lakehouse analytical functions. |
+| `ducklake.suggestDuckDBFunctions` | boolean | `true` | Suggest DuckDB 2.0 functions and aliases from the documented function categories. |
 | `ducklake.autocomplete.acceptSuggestionOnEnter` | string | `"off"` | Suggestion acceptance behavior on Enter (`"off"` allows Tab to accept suggestions without hijacking newlines). |
 
 ---

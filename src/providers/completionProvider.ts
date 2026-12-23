@@ -3,6 +3,129 @@ import { SchemaManager } from '../catalog/schemaManager';
 import { SqlDetector } from '../parser/sqlDetector';
 import { SqlContextAnalyzer, SqlContextType } from '../parser/sqlContext';
 import { TableMetadata, ColumnMetadata } from '../catalog/types';
+import { DUCKDB_2_FUNCTIONS, DuckDBFunctionDefinition as DuckDBCatalogFunctionDefinition } from './duckdbFunctionCatalog';
+
+const PATTERN_OPERATOR_KEYWORDS = [
+  'LIKE', 'ILIKE', 'NOT LIKE', 'NOT ILIKE', 'SIMILAR TO', 'NOT SIMILAR TO', 'GLOB',
+  '~~', '!~~', '~~*', '!~~*', '~', '!~', '~*', '!~*', '~~~'
+];
+
+interface DuckDBFunctionDefinition {
+  name: string;
+  snippet: string;
+  detail: string;
+  doc?: string;
+  filterText?: string;
+}
+
+const DUCKDB_LIST_FUNCTION_NAMES = [
+  'aggregate', 'apply', 'array_aggr', 'array_aggregate', 'array_append', 'array_apply',
+  'array_cat', 'array_concat', 'array_contains', 'array_distinct', 'array_extract',
+  'array_filter', 'array_grade_up', 'array_has', 'array_has_all', 'array_has_any',
+  'array_indexof', 'array_intersect', 'array_length', 'array_pop_back', 'array_pop_front',
+  'array_position', 'array_prepend', 'array_push_back', 'array_push_front', 'array_reduce',
+  'array_resize', 'array_reverse', 'array_reverse_sort', 'array_select', 'array_slice',
+  'array_sort', 'array_to_string', 'array_to_string_comma_default', 'array_transform',
+  'array_unique', 'array_where', 'array_zip', 'char_length', 'character_length', 'concat',
+  'contains', 'filter', 'flatten', 'generate_series', 'grade_up', 'len', 'length',
+  'list_aggr', 'list_aggregate', 'list_any_value', 'list_append', 'list_apply',
+  'list_approx_count_distinct', 'list_avg', 'list_bit_and', 'list_bit_or', 'list_bit_xor',
+  'list_bool_and', 'list_bool_or', 'list_cat', 'list_concat', 'list_contains',
+  'list_cosine_distance', 'list_cosine_similarity', 'list_count', 'list_distance',
+  'list_distinct', 'list_dot_product', 'list_element', 'list_entropy', 'list_extract',
+  'list_filter', 'list_first', 'list_grade_up', 'list_has', 'list_has_all', 'list_has_any',
+  'list_histogram', 'list_indexof', 'list_inner_product', 'list_intersect', 'list_kurtosis',
+  'list_kurtosis_pop', 'list_last', 'list_mad', 'list_max', 'list_median', 'list_min',
+  'list_mode', 'list_negative_dot_product', 'list_negative_inner_product', 'list_pack',
+  'list_position', 'list_prepend', 'list_product', 'list_reduce', 'list_resize',
+  'list_reverse', 'list_reverse_sort', 'list_select', 'list_sem', 'list_skewness',
+  'list_slice', 'list_sort', 'list_stddev_pop', 'list_stddev_samp', 'list_string_agg',
+  'list_sum', 'list_transform', 'list_unique', 'list_value', 'list_var_pop', 'list_var_samp',
+  'list_where', 'list_zip', 'range', 'reduce', 'repeat', 'unnest', 'unpivot_list'
+];
+
+const DUCKDB_LIST_FUNCTION_ARGUMENTS: Record<string, string> = {
+  aggregate: "${1:list}, '${2:sum}'",
+  apply: '${1:list}, ${2:x} -> ${3:x}',
+  array_aggr: "${1:list}, '${2:sum}'",
+  array_aggregate: "${1:list}, '${2:sum}'",
+  array_append: '${1:list}, ${2:element}',
+  array_apply: '${1:list}, ${2:x} -> ${3:x}',
+  array_cat: '${1:list1}, ${2:list2}',
+  array_concat: '${1:list1}, ${2:list2}',
+  array_contains: '${1:list}, ${2:element}',
+  array_extract: '${1:list}, ${2:index}',
+  array_filter: '${1:list}, ${2:x} -> ${3:condition}',
+  array_has: '${1:list}, ${2:element}',
+  array_has_all: '${1:list1}, ${2:list2}',
+  array_has_any: '${1:list1}, ${2:list2}',
+  array_indexof: '${1:list}, ${2:element}',
+  array_intersect: '${1:list1}, ${2:list2}',
+  array_pop_back: '${1:list}',
+  array_pop_front: '${1:list}',
+  array_position: '${1:list}, ${2:element}',
+  array_prepend: '${1:element}, ${2:list}',
+  array_push_back: '${1:list}, ${2:element}',
+  array_push_front: '${1:list}, ${2:element}',
+  array_reduce: '${1:list}, (${2:acc}, ${3:x}) -> ${4:acc}',
+  array_resize: '${1:list}, ${2:size}, ${3:value}',
+  array_select: '${1:value_list}, ${2:index_list}',
+  array_slice: '${1:list}, ${2:begin}, ${3:end}, ${4:step}',
+  array_to_string: '${1:list}, ${2:delimiter}',
+  array_to_string_comma_default: '${1:list}',
+  array_transform: '${1:list}, ${2:x} -> ${3:x}',
+  array_where: '${1:value_list}, ${2:mask_list}',
+  array_zip: '${1:list1}, ${2:list2}',
+  concat: '${1:value1}, ${2:value2}',
+  contains: '${1:list}, ${2:element}',
+  filter: '${1:list}, ${2:x} -> ${3:condition}',
+  generate_series: '${1:start}, ${2:stop}, ${3:step}',
+  list_aggr: "${1:list}, '${2:sum}'",
+  list_aggregate: "${1:list}, '${2:sum}'",
+  list_append: '${1:list}, ${2:element}',
+  list_apply: '${1:list}, ${2:x} -> ${3:x}',
+  list_cat: '${1:list1}, ${2:list2}',
+  list_concat: '${1:list1}, ${2:list2}',
+  list_contains: '${1:list}, ${2:element}',
+  list_cosine_distance: '${1:list1}, ${2:list2}',
+  list_cosine_similarity: '${1:list1}, ${2:list2}',
+  list_distance: '${1:list1}, ${2:list2}',
+  list_dot_product: '${1:list1}, ${2:list2}',
+  list_element: '${1:list}, ${2:index}',
+  list_extract: '${1:list}, ${2:index}',
+  list_filter: '${1:list}, ${2:x} -> ${3:condition}',
+  list_has: '${1:list}, ${2:element}',
+  list_has_all: '${1:list1}, ${2:list2}',
+  list_has_any: '${1:list1}, ${2:list2}',
+  list_indexof: '${1:list}, ${2:element}',
+  list_inner_product: '${1:list1}, ${2:list2}',
+  list_intersect: '${1:list1}, ${2:list2}',
+  list_negative_dot_product: '${1:list1}, ${2:list2}',
+  list_negative_inner_product: '${1:list1}, ${2:list2}',
+  list_pack: '${1:value1}, ${2:value2}',
+  list_position: '${1:list}, ${2:element}',
+  list_prepend: '${1:element}, ${2:list}',
+  list_reduce: '${1:list}, (${2:acc}, ${3:x}) -> ${4:acc}',
+  list_resize: '${1:list}, ${2:size}, ${3:value}',
+  list_select: '${1:value_list}, ${2:index_list}',
+  list_slice: '${1:list}, ${2:begin}, ${3:end}, ${4:step}',
+  list_transform: '${1:list}, ${2:x} -> ${3:x}',
+  list_value: '${1:value1}, ${2:value2}',
+  list_where: '${1:value_list}, ${2:mask_list}',
+  list_zip: '${1:list1}, ${2:list2}',
+  range: '${1:start}, ${2:stop}, ${3:step}',
+  reduce: '${1:list}, (${2:acc}, ${3:x}) -> ${4:acc}',
+  repeat: '${1:list}, ${2:count}',
+  unnest: '${1:list}',
+  unpivot_list: '${1:value1}, ${2:value2}'
+};
+
+const DUCKDB_LIST_FUNCTIONS: DuckDBFunctionDefinition[] = DUCKDB_LIST_FUNCTION_NAMES.map(name => ({
+  name: `${name}()`,
+  snippet: `${name}(${DUCKDB_LIST_FUNCTION_ARGUMENTS[name] || '${1:list}'})`,
+  detail: 'DuckDB List Function',
+  doc: `List function: ${name}. See DuckDB's List Functions documentation for details.`
+}));
 
 export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider {
   private schemaManager: SchemaManager;
@@ -138,6 +261,7 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
         if (config.suggestDuckDBFunctions) {
           items.push(...this.getDuckDBColumnFunctions('2_', wordRange));
         }
+        items.push(...this.getPatternOperatorKeywords('3_', wordRange));
         break;
       }
 
@@ -158,7 +282,7 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
     }
 
-    return items;
+    return deduplicateCompletionItems(items);
   }
 
   private createTableCompletionItem(table: TableMetadata, sortPrefix: string, range?: vscode.Range): vscode.CompletionItem {
@@ -219,13 +343,24 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       'UNION', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'QUALIFY', 'WINDOW', 'OVER',
       'PARTITION BY', 'DISTINCT', 'PIVOT', 'UNPIVOT', 'SAMPLE', 'COLUMNS',
       'EXCLUDE', 'REPLACE', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN',
-      'LIKE', 'ILIKE', 'IS NULL', 'IS NOT NULL', 'DESC', 'ASC', 'ATTACH',
-      'DETACH', 'USE', 'PRAGMA'
+      'IS NULL', 'IS NOT NULL', 'DESC', 'ASC', 'ATTACH', 'DETACH', 'USE', 'PRAGMA'
     ];
 
-    return keywords.map(kw => {
+    const items = keywords.map(kw => {
       const item = new vscode.CompletionItem(kw, vscode.CompletionItemKind.Keyword);
       item.sortText = `${sortPrefix}${kw}`;
+      if (range) {
+        item.range = range;
+      }
+      return item;
+    });
+    return [...items, ...this.getPatternOperatorKeywords(sortPrefix, range)];
+  }
+
+  public getPatternOperatorKeywords(sortPrefix: string, range?: vscode.Range): vscode.CompletionItem[] {
+    return PATTERN_OPERATOR_KEYWORDS.map(keyword => {
+      const item = new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword);
+      item.sortText = `${sortPrefix}${keyword}`;
       if (range) {
         item.range = range;
       }
@@ -267,7 +402,7 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
     ];
 
-    return functions.map(fn => {
+    const builtInItems = functions.map(fn => {
       const item = new vscode.CompletionItem(fn.name, vscode.CompletionItemKind.Function);
       item.insertText = new vscode.SnippetString(fn.snippet);
       item.detail = fn.detail;
@@ -278,10 +413,11 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
       return item;
     });
+    return appendCatalogFunctionItems(builtInItems, range, fn => fn.tableFunction);
   }
 
   public getDuckDBColumnFunctions(sortPrefix: string, range?: vscode.Range): vscode.CompletionItem[] {
-    const functions = [
+    const functions: DuckDBFunctionDefinition[] = [
       {
         name: 'COLUMNS(*)',
         snippet: 'COLUMNS(*)',
@@ -545,6 +681,47 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       },
 
       // ─── DuckDB Aggregation & Utility Functions ─────────────────────────
+      // Common scalar functions are kept as bare names so typing the name
+      // filters naturally, while the snippet still inserts its arguments.
+      {
+        name: 'DISTINCT ON …',
+        snippet: 'DISTINCT ON (${1:column})',
+        detail: 'DuckDB SELECT clause: one row per distinct key',
+        doc: 'Returns one row per unique ON expression. Add ORDER BY to control which row is selected.'
+      },
+      {
+        name: 'CASE WHEN …',
+        snippet: 'CASE WHEN ${1:condition} THEN ${2:value} ELSE ${3:default} END',
+        detail: 'SQL CASE expression',
+        doc: 'Selects a value based on one or more conditions.'
+      },
+      { name: 'abs', snippet: 'abs(${1:value})', detail: 'DuckDB Math: Absolute Value', doc: 'Returns the absolute value of a number.' },
+      { name: 'ceil', snippet: 'ceil(${1:value})', detail: 'DuckDB Math: Ceiling', doc: 'Rounds a number up to the nearest integer.' },
+      { name: 'floor', snippet: 'floor(${1:value})', detail: 'DuckDB Math: Floor', doc: 'Rounds a number down to the nearest integer.' },
+      { name: 'round', snippet: 'round(${1:value}, ${2:digits})', detail: 'DuckDB Math: Round', doc: 'Rounds a number to the requested number of decimal places.' },
+      { name: 'sqrt', snippet: 'sqrt(${1:value})', detail: 'DuckDB Math: Square Root', doc: 'Returns the square root of a number.' },
+      { name: 'power', snippet: 'power(${1:base}, ${2:exponent})', detail: 'DuckDB Math: Power', doc: 'Raises a number to a power.' },
+      { name: 'greatest', snippet: 'greatest(${1:value1}, ${2:value2})', detail: 'DuckDB Scalar: Greatest', doc: 'Returns the largest of the supplied values.' },
+      { name: 'least', snippet: 'least(${1:value1}, ${2:value2})', detail: 'DuckDB Scalar: Least', doc: 'Returns the smallest of the supplied values.' },
+      { name: 'lower', snippet: 'lower(${1:string})', detail: 'DuckDB Text: Lowercase', doc: 'Converts a string to lowercase.' },
+      { name: 'upper', snippet: 'upper(${1:string})', detail: 'DuckDB Text: Uppercase', doc: 'Converts a string to uppercase.' },
+      { name: 'trim', snippet: 'trim(${1:string})', detail: 'DuckDB Text: Trim', doc: 'Removes leading and trailing whitespace.' },
+      { name: 'length', snippet: 'length(${1:string})', detail: 'DuckDB Text: Length', doc: 'Returns the number of characters in a string or elements in a list.' },
+      { name: 'substring', snippet: 'substring(${1:string}, ${2:start}, ${3:length})', detail: 'DuckDB Text: Substring', doc: 'Extracts a substring starting at the requested position.' },
+      { name: 'concat', snippet: 'concat(${1:value1}, ${2:value2})', detail: 'DuckDB Text: Concatenate', doc: 'Concatenates strings or other values.' },
+      { name: 'concat_ws', snippet: "concat_ws('${1:separator}', ${2:value1}, ${3:value2})", detail: 'DuckDB Text: Concatenate with Separator', doc: 'Concatenates values using a separator.' },
+      { name: 'replace', snippet: "replace(${1:string}, '${2:search}', '${3:replacement}')", detail: 'DuckDB Text: Replace', doc: 'Replaces occurrences of a substring.' },
+      { name: 'regexp_matches', snippet: "regexp_matches(${1:string}, '${2:pattern}')", detail: 'DuckDB Text: Regular Expression Match', doc: 'Returns whether a string matches a regular expression.' },
+      { name: 'regexp_extract', snippet: "regexp_extract(${1:string}, '${2:pattern}', ${3:group})", detail: 'DuckDB Text: Regular Expression Extract', doc: 'Extracts a capture group from a regular expression match.' },
+      { name: 'regexp_replace', snippet: "regexp_replace(${1:string}, '${2:pattern}', '${3:replacement}')", detail: 'DuckDB Text: Regular Expression Replace', doc: 'Replaces regular expression matches in a string.' },
+      { name: 'date_part', snippet: "date_part('${1:part}', ${2:date_or_timestamp})", detail: 'DuckDB Date: Extract Part', doc: 'Extracts a field such as year, month, or day from a date or timestamp.' },
+      { name: 'date_diff', snippet: "date_diff('${1:part}', ${2:start_date}, ${3:end_date})", detail: 'DuckDB Date: Difference', doc: 'Counts date-part boundaries between two dates or timestamps.' },
+      { name: 'now', snippet: 'now()', detail: 'DuckDB Date: Current Timestamp', doc: 'Returns the current transaction timestamp.' },
+      { name: 'current_date', snippet: 'current_date', detail: 'DuckDB Date: Current Date', doc: 'Returns the current date.' },
+      { name: 'current_timestamp', snippet: 'current_timestamp', detail: 'DuckDB Date: Current Timestamp', doc: 'Returns the current timestamp.' },
+      { name: 'json_extract', snippet: "json_extract(${1:json}, '${2:path}')", detail: 'DuckDB JSON: Extract', doc: 'Extracts a JSON value at the specified JSON path.' },
+      { name: 'json_extract_string', snippet: "json_extract_string(${1:json}, '${2:path}')", detail: 'DuckDB JSON: Extract String', doc: 'Extracts a JSON value as a VARCHAR.' },
+      { name: 'json_keys', snippet: 'json_keys(${1:json})', detail: 'DuckDB JSON: Keys', doc: 'Returns the keys from a JSON object.' },
       { name: 'count(*)', snippet: 'count(*)', detail: 'Aggregate function' },
       { name: 'sum', snippet: 'sum(${1:column})', detail: 'Aggregate function' },
       { name: 'avg', snippet: 'avg(${1:column})', detail: 'Aggregate function' },
@@ -553,17 +730,29 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       { name: 'coalesce', snippet: 'coalesce(${1:val1}, ${2:val2})', detail: 'Return first non-null' },
       { name: 'date_trunc', snippet: "date_trunc('${1:day}', ${2:timestamp_col})", detail: 'Truncate timestamp to interval' },
       { name: 'strftime', snippet: "strftime(${1:timestamp_col}, '${2:%Y-%m-%d}')", detail: 'Format timestamp as string' },
-      { name: 'unnest', snippet: 'unnest(${1:array_col})', detail: 'Unnest array/list into rows' },
+      { name: 'unnest()', snippet: 'unnest(${1:array_col})', detail: 'Unnest array/list into rows' },
       { name: 'struct_pack', snippet: 'struct_pack(${1:key := val})', detail: 'Create struct' },
       { name: 'quantile_cont', snippet: 'quantile_cont(${1:col}, ${2:0.5})', detail: 'Continuous quantile/percentile' }
     ];
 
-    return functions.map(fn => {
+    functions.push(...DUCKDB_LIST_FUNCTIONS);
+    const seen = new Set<string>();
+    const uniqueFunctions = functions.filter(fn => {
+      const key = fn.name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    const builtInItems = uniqueFunctions.map(fn => {
       const item = new vscode.CompletionItem(fn.name, vscode.CompletionItemKind.Function);
       item.insertText = new vscode.SnippetString(fn.snippet);
       item.detail = fn.detail;
-      if ((fn as any).doc) {
-        item.documentation = new vscode.MarkdownString((fn as any).doc);
+      if (fn.doc) {
+        item.documentation = new vscode.MarkdownString(fn.doc);
+      }
+      if (fn.filterText) {
+        item.filterText = fn.filterText;
       }
       item.sortText = `${sortPrefix}${fn.name}`;
       if (range) {
@@ -571,5 +760,205 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
       return item;
     });
+    return appendCatalogFunctionItems(
+      builtInItems,
+      range,
+      fn => !fn.tableFunction || fn.category === 'list' || (fn.name === 'read_text' && fn.category === 'text')
+    );
   }
+}
+
+function appendCatalogFunctionItems(
+  existingItems: vscode.CompletionItem[],
+  range: vscode.Range | undefined,
+  include: (definition: DuckDBCatalogFunctionDefinition) => boolean
+): vscode.CompletionItem[] {
+  const items = [...existingItems];
+  const existingNames = new Set(existingItems.map(item => canonicalFunctionName(String(item.label))));
+
+  for (const definition of DUCKDB_2_FUNCTIONS) {
+    const canonicalName = canonicalFunctionName(definition.name);
+    if (!include(definition) || existingNames.has(canonicalName)) {
+      continue;
+    }
+
+    const item = new vscode.CompletionItem(definition.name, vscode.CompletionItemKind.Function);
+    const snippet = buildFunctionSnippet(definition);
+    item.insertText = new vscode.SnippetString(snippet);
+    item.detail = definition.tableFunction
+      ? `DuckDB 2.0 table function (${definition.category})`
+      : `DuckDB 2.0 ${definition.category.replace(/_/g, ' ')} function${definition.aliasOf ? ` • alias of ${definition.aliasOf}` : ''}`;
+    item.documentation = new vscode.MarkdownString(
+      `Signature: \`${definition.signature}\`\n\n` +
+      `${definition.aliasOf ? `Alias of \`${definition.aliasOf}\`.\n\n` : ''}` +
+      `[DuckDB 2.0 reference](https://duckdb.org/docs/2.0/sql/functions/${definition.category})`
+    );
+    item.sortText = `2_${definition.name}`;
+    item.filterText = definition.name;
+    if (range) {
+      item.range = range;
+    }
+
+    items.push(item);
+    existingNames.add(canonicalName);
+  }
+
+  return items;
+}
+
+function canonicalFunctionName(label: string): string {
+  return label.toLowerCase().replace(/\(\)$/, '').trim();
+}
+
+function deduplicateCompletionItems(items: vscode.CompletionItem[]): vscode.CompletionItem[] {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const key = `${item.kind}:${canonicalFunctionName(String(item.label))}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+function buildFunctionSnippet(definition: DuckDBCatalogFunctionDefinition): string {
+  const functionName = definition.name.toLowerCase();
+  if (functionName === 'switch') {
+    return 'switch(${1:key}, ${2:map}, ${3:default})';
+  }
+  if (functionName === 'query') {
+    return "query('${1:SELECT ...}')";
+  }
+  if (functionName === 'query_table') {
+    return "query_table('${1:table_name}', ${2:false})";
+  }
+  if (functionName === 'read_blob' || functionName === 'read_text') {
+    return `${definition.name}(\'\${1:path/to/file}\')`;
+  }
+  if (functionName === 'glob') {
+    return "glob('${1:path/pattern}')";
+  }
+  if (functionName === 'date_part') {
+    return "date_part('${1:part}', ${2:time})";
+  }
+  if (functionName === 'map_from_entries') {
+    return 'map_from_entries(${1:entries})';
+  }
+  if (definition.tableFunction && functionName === 'repeat') {
+    return 'repeat(${1:value}, ${2:count})';
+  }
+
+  const signature = definition.signature;
+  const openParen = signature.indexOf('(');
+  if (openParen === -1) {
+    return definition.name;
+  }
+
+  let depth = 0;
+  let closeParen = -1;
+  for (let index = openParen; index < signature.length; index++) {
+    if (signature[index] === '(') depth++;
+    else if (signature[index] === ')' && --depth === 0) {
+      closeParen = index;
+      break;
+    }
+  }
+  if (closeParen === -1) {
+    return `${definition.name}()`;
+  }
+
+  const argumentText = removeOptionalSignatureParts(signature.slice(openParen + 1, closeParen)).trim();
+  if (!argumentText) {
+    return `${definition.name}()`;
+  }
+
+  const specialGrammar = definition.name.toLowerCase();
+  if ((specialGrammar === 'extract' || specialGrammar === 'position') && /\s+(?:FROM|IN)\s+/i.test(argumentText)) {
+    const separator = specialGrammar === 'extract' ? 'FROM' : 'IN';
+    const parts = argumentText.split(new RegExp(`\\s+${separator}\\s+`, 'i'));
+    if (parts.length === 2) {
+      return `${definition.name}(${parameterSnippet(parts[0], 1)} ${separator} ${parameterSnippet(parts[1], 2)})`;
+    }
+  }
+
+  const args = splitTopLevelArguments(argumentText);
+  return `${definition.name}(${args.map((arg, index) => parameterSnippet(arg, index + 1)).join(', ')})`;
+}
+
+function removeOptionalSignatureParts(signature: string): string {
+  let result = '';
+  let optionalDepth = 0;
+  for (const char of signature) {
+    if (char === '[') {
+      optionalDepth++;
+      continue;
+    }
+    if (char === ']' && optionalDepth > 0) {
+      optionalDepth--;
+      continue;
+    }
+    if (optionalDepth === 0) {
+      result += char;
+    }
+  }
+  return result;
+}
+
+function splitTopLevelArguments(signature: string): string[] {
+  const args: string[] = [];
+  let current = '';
+  let depth = 0;
+  for (const char of signature) {
+    if (char === '(') depth++;
+    else if (char === ')' && depth > 0) depth--;
+    if (char === ',' && depth === 0) {
+      args.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) {
+    args.push(current.trim());
+  }
+  return args;
+}
+
+function parameterSnippet(rawParameter: string, index: number): string {
+  const parameter = rawParameter.trim();
+  if (!parameter || parameter === '...') {
+    return `\${${index}:value}`;
+  }
+
+  const namedParameter = parameter.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(.*)$/);
+  if (namedParameter) {
+    return `${namedParameter[1]} := \${${index}:${placeholderName(namedParameter[2], index)}}`;
+  }
+
+  if (/^lambda\s*\(/i.test(parameter)) {
+    return `\${${index}:x -> x}`;
+  }
+
+  const quoted = parameter.match(/^'([^']+)'$/);
+  if (quoted) {
+    return `'\${${index}:${placeholderName(quoted[1], index)}}'`;
+  }
+
+  if (/^struct\s*\(/i.test(parameter)) {
+    return `\${${index}:entries}`;
+  }
+
+  const name = parameter.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+  if (!name) {
+    return `\${${index}:value}`;
+  }
+  const candidate = name[1];
+  const typeOnly = /^(?:BIGINT|INTEGER|INT|DOUBLE|FLOAT|VARCHAR|STRING|BOOLEAN|TIMESTAMPTZ|TIMESTAMP|TIME|DATE|BLOB|NUMERIC|DECIMAL|ANY)$/i.test(candidate);
+  return `\${${index}:${typeOnly ? 'value' : placeholderName(candidate, index)}}`;
+}
+
+function placeholderName(value: string, index: number): string {
+  const cleaned = value.replace(/\.\.\.$/, '').replace(/[^A-Za-z0-9_]/g, '');
+  return cleaned && !/^(?:any|expr|value)$/i.test(cleaned) ? cleaned : `value${index}`;
 }

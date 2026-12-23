@@ -183,6 +183,13 @@ export class SqlDetector {
   }
 
   private static isSqlContent(content: string, prefixBeforeQuote: string, enableSmartHeuristic: boolean, quoteType: string): boolean {
+    // A Python function/class docstring is documentation, even when smart detection is disabled.
+    // SQL blocks are normally assigned or passed to a database method; treating every
+    // triple-quoted string as SQL makes ordinary docstrings produce schema warnings.
+    if (quoteType.length === 3 && this.isFunctionOrClassDocstring(prefixBeforeQuote)) {
+      return false;
+    }
+
     if (!enableSmartHeuristic) {
       return true;
     }
@@ -219,6 +226,22 @@ export class SqlDetector {
     // 6. Contains SELECT ... FROM
     if (/\bSELECT\b[\s\S]+\bFROM\b/i.test(content)) {
       return true;
+    }
+
+    return false;
+  }
+
+  private static isFunctionOrClassDocstring(prefixBeforeQuote: string): boolean {
+    const precedingLines = prefixBeforeQuote.split(/\r?\n/);
+    while (precedingLines.length > 0) {
+      const line = precedingLines[precedingLines.length - 1].trim();
+      if (!line || line.startsWith('#')) {
+        precedingLines.pop();
+        continue;
+      }
+
+      return /^(?:async\s+)?def\s+[\w\u0E00-\u0E7F]+\s*\(.*\)\s*(?:->\s*.+)?\s*:\s*$/.test(line) ||
+        /^class\s+[\w\u0E00-\u0E7F]+(?:\s*\([^\n]*\))?\s*:\s*$/.test(line);
     }
 
     return false;

@@ -99,6 +99,7 @@ export class SqlDiagnosticsManager implements vscode.Disposable {
       for (const item of syntaxItems) {
         const diag = new vscode.Diagnostic(item.range, item.message, item.severity);
         diag.source = 'DuckLake SQL';
+        diag.code = item.code;
         documentDiagnostics.push(diag);
       }
 
@@ -108,6 +109,7 @@ export class SqlDiagnosticsManager implements vscode.Disposable {
         for (const item of schemaItems) {
           const diag = new vscode.Diagnostic(item.range, item.message, item.severity);
           diag.source = 'DuckLake SQL';
+          diag.code = item.code;
           documentDiagnostics.push(diag);
         }
       }
