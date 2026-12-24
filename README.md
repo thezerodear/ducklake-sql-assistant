@@ -26,14 +26,19 @@ A high-performance VS Code extension designed specifically for **DuckLake / Duck
     - General column completion: Suggests columns from tables referenced in your query.
   - **DuckDB 2.0 Functions**: Completion items for every function and alias in the List, Map, Numeric, Pattern Matching, Regular Expressions, Struct, Text, Time, Timestamp with Time Zone, Utility, and Window Functions references. Snippets follow documented signatures and leave optional `OVER` clauses out of window function insertions.
   - **SQL Expressions**: Includes `DISTINCT ON`, `CASE WHEN`, and pattern operators such as `GLOB` and `SIMILAR TO`.
+  - **Multi-part, CTE & `JOIN ... ON` Intelligence**: Supports `db.schema.` multi-part dot completion, CTE-aware autocomplete (names & projected columns), smart `JOIN ... ON` key suggestions (same-name & foreign-key patterns), and safely skips completions inside Python f-string `{...}` interpolations.
 
-- **🔍 Rich Hover Documentation**:
+- **🔍 Rich Hover Documentation & Signature Help**:
   - Hover over any table to view its full schema, column types, and descriptions in a formatted Markdown table.
   - Hover over any column to see its data type, nullability, default value, and parent table.
+  - **Function Hover & Inline Parameter Hints**: Hover over DuckDB 2.0 functions (`func(`) to inspect signatures and doc links, with inline signature help triggered by `(` and `,` across all 408 catalog functions.
 - **🩺 SQL Diagnostics & Quick Fixes**:
   - Reports common syntax issues and unknown catalog tables or qualified columns inside Python and Jupyter SQL strings.
-  - Offers catalog-backed quick fixes for close table and column name matches.
+  - Offers catalog-backed quick fixes for close table and column name matches, one-click **Remove trailing comma** quick fixes, **Expand `*` to columns** (single-line or one-per-line) refactor actions, and proper Unicode/Thai identifier quoting.
   - Excludes function and class docstrings from SQL diagnostics, including when smart SQL detection is disabled.
+- **🧭 Sidebar & Quick Catalog Search**:
+  - Search across all tables and columns with `Ctrl+Alt+D` (`Cmd+Alt+D`) or the search icon in the sidebar title bar.
+  - Right-click any table or view to **Copy All Column Names**, **Insert `SUMMARIZE` Query**, or use context-aware **Insert `SELECT` Query** (avoids nesting `con.sql(...)` inside an existing SQL block).
 
 - **🔌 Direct PostgreSQL Catalog Integration**:
   - Connects directly to the PostgreSQL database hosting the DuckLake catalog via `pg`.

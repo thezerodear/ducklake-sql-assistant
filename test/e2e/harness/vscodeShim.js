@@ -128,6 +128,80 @@ class CompletionItem {
   }
 }
 
+class Hover {
+  constructor(contents, range) {
+    this.contents = Array.isArray(contents) ? contents : [contents];
+    this.range = range;
+  }
+}
+
+class ParameterInformation {
+  constructor(label, documentation) {
+    this.label = label;
+    this.documentation = documentation;
+  }
+}
+
+class SignatureInformation {
+  constructor(label, documentation) {
+    this.label = label;
+    this.documentation = documentation;
+    this.parameters = [];
+  }
+}
+
+class SignatureHelp {
+  constructor() {
+    this.signatures = [];
+    this.activeSignature = 0;
+    this.activeParameter = 0;
+  }
+}
+
+class CodeActionKind {
+  constructor(value) {
+    this.value = value;
+  }
+  append(part) {
+    return new CodeActionKind(this.value ? `${this.value}.${part}` : part);
+  }
+  contains(other) {
+    return !!other && (other.value === this.value || other.value.startsWith(this.value + '.'));
+  }
+}
+CodeActionKind.Empty = new CodeActionKind('');
+CodeActionKind.QuickFix = new CodeActionKind('quickfix');
+CodeActionKind.Refactor = new CodeActionKind('refactor');
+CodeActionKind.RefactorRewrite = new CodeActionKind('refactor.rewrite');
+
+class CodeAction {
+  constructor(title, kind) {
+    this.title = title;
+    this.kind = kind;
+  }
+}
+
+class WorkspaceEdit {
+  constructor() {
+    this._edits = [];
+  }
+  replace(uri, range, newText) {
+    this._edits.push({ uri, range, newText });
+  }
+  insert(uri, position, newText) {
+    this._edits.push({ uri, range: new Range(position, position), newText });
+  }
+  delete(uri, range) {
+    this._edits.push({ uri, range, newText: '' });
+  }
+  entries() {
+    return this._edits.map(e => [e.uri, [e]]);
+  }
+  get size() {
+    return this._edits.length;
+  }
+}
+
 const CompletionItemKind = {
   Text: 1,
   Method: 2,
@@ -168,6 +242,12 @@ const TreeItemCollapsibleState = {
   Collapsed: 1,
   Expanded: 2
 };
+
+class ThemeColor {
+  constructor(id) {
+    this.id = id;
+  }
+}
 
 class ThemeIcon {
   constructor(id) {
@@ -273,9 +353,17 @@ const mockVscode = {
   MarkdownString,
   CompletionItem,
   CompletionItemKind,
+  Hover,
+  ParameterInformation,
+  SignatureInformation,
+  SignatureHelp,
+  CodeActionKind,
+  CodeAction,
+  WorkspaceEdit,
   TreeItem,
   TreeItemCollapsibleState,
   ThemeIcon,
+  ThemeColor,
   Diagnostic,
   DiagnosticSeverity,
   DiagnosticCollection,
@@ -382,7 +470,9 @@ const mockVscode = {
       return all;
     },
     registerCompletionItemProvider: () => new Disposable(() => {}),
-    registerHoverProvider: () => new Disposable(() => {})
+    registerHoverProvider: () => new Disposable(() => {}),
+    registerSignatureHelpProvider: () => new Disposable(() => {}),
+    registerCodeActionsProvider: () => new Disposable(() => {})
   }
 };
 

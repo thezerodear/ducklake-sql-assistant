@@ -2,8 +2,21 @@ import * as vscode from 'vscode';
 import { SchemaManager } from '../catalog/schemaManager';
 import { SqlDetector } from '../parser/sqlDetector';
 import { SqlContextAnalyzer, SqlContextType } from '../parser/sqlContext';
+import {
+  extractCtes,
+  findJoinOnContext,
+  isInsideFStringInterpolation,
+  CteDefinition,
+  JoinOnContext,
+  JoinTableRef
+} from '../parser/sqlInsights';
 import { TableMetadata, ColumnMetadata } from '../catalog/types';
 import { DUCKDB_2_FUNCTIONS, DuckDBFunctionDefinition as DuckDBCatalogFunctionDefinition } from './duckdbFunctionCatalog';
+
+const GENERIC_JOIN_COLUMNS = new Set([
+  'created_at', 'updated_at', 'name', 'status', 'description', 'type'
+]);
+const MAX_JOIN_CONDITION_SUGGESTIONS = 8;
 
 const PATTERN_OPERATOR_KEYWORDS = [
   'LIKE', 'ILIKE', 'NOT LIKE', 'NOT ILIKE', 'SIMILAR TO', 'NOT SIMILAR TO', 'GLOB',
@@ -154,6 +167,15 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       return undefined;
     }
 
+    // Do not generate SQL completions inside an f-string {interpolation}
+    const openQuoteOffset = sqlDetection.startOffset - sqlDetection.quoteType.length;
+    const docText = document.getText();
+    const textBeforeOpenQuote = docText.slice(Math.max(0, openQuoteOffset - 16), Math.max(0, openQuoteOffset));
+    if (isInsideFStringInterpolation(sqlDetection.sqlPrefix, textBeforeOpenQuote)) {
+      return undefined;
+    }
+
+    const ctes = extractCtes(sqlDetection.fullSql);
     const analysis = SqlContextAnalyzer.analyze(sqlDetection.sqlPrefix, sqlDetection.fullSql);
     const items: vscode.CompletionItem[] = [];
     const wordRange = document.getWordRangeAtPosition(position, /[a-zA-Z0-9_\u0E00-\u0E7F]+/);
@@ -162,9 +184,16 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       case SqlContextType.DOT_COLUMN: {
         if (analysis.dotQualifier) {
           const lowerQualifier = analysis.dotQualifier.toLowerCase();
-          const cols = this.schemaManager.getColumnsForTable(analysis.dotQualifier);
-          for (const col of cols) {
-            items.push(this.createColumnCompletionItem(col, analysis.dotQualifier, '0_', wordRange));
+          const cte = ctes.get(lowerQualifier);
+          if (cte) {
+            for (const colName of cte.columns) {
+              items.push(this.createCteColumnCompletionItem(colName, cte.name, '0_', wordRange));
+            }
+          } else {
+            const cols = this.schemaManager.getColumnsForTable(analysis.dotQualifier);
+            for (const col of cols) {
+              items.push(this.createColumnCompletionItem(col, analysis.dotQualifier, '0_', wordRange));
+            }
           }
 
           // Suggest tables within this schema (e.g., "main." or "public.")
@@ -175,9 +204,10 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
             items.push(this.createTableCompletionItem(tbl, '0_', wordRange));
           }
 
-          // Check if qualifier is 2-part db.schema (e.g. "lake.main.")
-          if (lowerQualifier.includes('.')) {
-            const [dbPart, schPart] = lowerQualifier.split('.');
+          // Check if qualifier is exactly 2-part db.schema (e.g. "lake.main.") and first part is a known database
+          const qualifierParts = lowerQualifier.split('.');
+          if (qualifierParts.length === 2) {
+            const [dbPart, schPart] = qualifierParts;
             const dbTables = this.schemaManager.getTables(dbPart);
             if (dbTables.length > 0) {
               const matchedTables = dbTables.filter(t => (t.schema || 'main').toLowerCase() === schPart);
@@ -213,6 +243,20 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
 
       case SqlContextType.TABLE: {
+        // Suggest CTE names
+        for (const cte of ctes.values()) {
+          const cteItem = new vscode.CompletionItem(cte.name, vscode.CompletionItemKind.Struct);
+          cteItem.detail = 'CTE';
+          cteItem.sortText = `0_${cte.name}`;
+          if (wordRange) cteItem.range = wordRange;
+          if (cte.columns.length > 0) {
+            cteItem.documentation = new vscode.MarkdownString(
+              `Common Table Expression \`${cte.name}\`\n\nColumns: ${cte.columns.map(c => `\`${c}\``).join(', ')}`
+            );
+          }
+          items.push(cteItem);
+        }
+
         // Suggest database aliases
         const databases = this.schemaManager.getDatabases();
         for (const db of databases) {
@@ -235,15 +279,31 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       }
 
       case SqlContextType.COLUMN: {
+        const joinOnCtx = findJoinOnContext(sqlDetection.sqlPrefix);
+        if (joinOnCtx) {
+          items.push(...this.buildJoinConditionItems(joinOnCtx, ctes, wordRange));
+        }
+
         const addedCols = new Set<string>();
         if (analysis.referencedTables.length > 0) {
           for (const tblName of analysis.referencedTables) {
-            const cols = this.schemaManager.getColumnsForTable(tblName);
-            for (const col of cols) {
-              const key = `${tblName}.${col.name}`;
-              if (!addedCols.has(key)) {
-                addedCols.add(key);
-                items.push(this.createColumnCompletionItem(col, tblName, '0_', wordRange));
+            const cte = ctes.get(tblName.toLowerCase());
+            if (cte) {
+              for (const colName of cte.columns) {
+                const key = `${cte.name.toLowerCase()}.${colName.toLowerCase()}`;
+                if (!addedCols.has(key)) {
+                  addedCols.add(key);
+                  items.push(this.createCteColumnCompletionItem(colName, cte.name, '0_', wordRange));
+                }
+              }
+            } else {
+              const cols = this.schemaManager.getColumnsForTable(tblName);
+              for (const col of cols) {
+                const key = `${tblName.toLowerCase()}.${col.name.toLowerCase()}`;
+                if (!addedCols.has(key)) {
+                  addedCols.add(key);
+                  items.push(this.createColumnCompletionItem(col, tblName, '0_', wordRange));
+                }
               }
             }
           }
@@ -333,6 +393,117 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
 
     item.documentation = md;
     return item;
+  }
+
+  private createCteColumnCompletionItem(colName: string, cteName: string, sortPrefix: string, range?: vscode.Range): vscode.CompletionItem {
+    const item = new vscode.CompletionItem(colName, vscode.CompletionItemKind.Field);
+    item.detail = `CTE — ${cteName}`;
+    item.sortText = `${sortPrefix}${colName}`;
+    if (range) {
+      item.range = range;
+    }
+    item.documentation = new vscode.MarkdownString(`Column **\`${cteName}.${colName}\`** (from CTE)`);
+    return item;
+  }
+
+  private buildJoinConditionItems(
+    joinCtx: JoinOnContext,
+    ctes: Map<string, CteDefinition>,
+    range?: vscode.Range
+  ): vscode.CompletionItem[] {
+    const getColumns = (tableName: string): string[] => {
+      const cte = ctes.get(tableName.toLowerCase());
+      if (cte) return cte.columns;
+      return this.schemaManager.getColumnsForTable(tableName).map(c => c.name);
+    };
+    const simpleName = (tableName: string): string => {
+      const parts = tableName.split('.');
+      return parts[parts.length - 1];
+    };
+    const qualifierOf = (ref: JoinTableRef): string => ref.alias || simpleName(ref.table);
+    const singularize = (name: string): string => (name.length > 1 && name.endsWith('s') ? name.slice(0, -1) : name);
+
+    const rightRef = joinCtx.right;
+    const rightCols = getColumns(rightRef.table);
+    if (rightCols.length === 0) {
+      return [];
+    }
+    const rightColsLower = new Map<string, string>();
+    for (const c of rightCols) {
+      const lower = c.toLowerCase();
+      if (!rightColsLower.has(lower)) rightColsLower.set(lower, c);
+    }
+    const rightQual = qualifierOf(rightRef);
+    const rightSimpleLower = simpleName(rightRef.table).toLowerCase();
+    const rightFkNames = new Set([`${rightSimpleLower}_id`, `${singularize(rightSimpleLower)}_id`]);
+
+    const candidates = new Map<string, { label: string; rank: number; subRank: number }>();
+    const addCandidate = (label: string, rank: number, subRank: number) => {
+      const key = label.toLowerCase();
+      const existing = candidates.get(key);
+      if (!existing || rank < existing.rank || (rank === existing.rank && subRank < existing.subRank)) {
+        candidates.set(key, { label, rank, subRank });
+      }
+    };
+
+    for (const leftRef of joinCtx.left) {
+      const leftCols = getColumns(leftRef.table);
+      if (leftCols.length === 0) continue;
+      const leftColsLower = new Map<string, string>();
+      for (const c of leftCols) {
+        const lower = c.toLowerCase();
+        if (!leftColsLower.has(lower)) leftColsLower.set(lower, c);
+      }
+      const leftQual = qualifierOf(leftRef);
+      const leftSimpleLower = simpleName(leftRef.table).toLowerCase();
+      const leftFkNames = new Set([`${leftSimpleLower}_id`, `${singularize(leftSimpleLower)}_id`]);
+
+      // (b) FK pattern: left.id = right.<left>_id and right.id = left.<right>_id
+      const leftId = leftColsLower.get('id');
+      if (leftId) {
+        for (const fkName of leftFkNames) {
+          const rightFk = rightColsLower.get(fkName);
+          if (rightFk) {
+            addCandidate(`${leftQual}.${leftId} = ${rightQual}.${rightFk}`, 0, 0);
+          }
+        }
+      }
+      const rightId = rightColsLower.get('id');
+      if (rightId) {
+        for (const fkName of rightFkNames) {
+          const leftFk = leftColsLower.get(fkName);
+          if (leftFk) {
+            addCandidate(`${leftQual}.${leftFk} = ${rightQual}.${rightId}`, 0, 0);
+          }
+        }
+      }
+
+      // (a) Same-named columns on both sides
+      for (const [lowerCol, leftCol] of leftColsLower) {
+        if (GENERIC_JOIN_COLUMNS.has(lowerCol)) continue;
+        const rightCol = rightColsLower.get(lowerCol);
+        if (rightCol) {
+          const isIdLike = lowerCol === 'id' || lowerCol.endsWith('_id');
+          addCandidate(`${leftQual}.${leftCol} = ${rightQual}.${rightCol}`, isIdLike ? 0 : 1, 1);
+        }
+      }
+    }
+
+    const sorted = Array.from(candidates.values())
+      .sort((a, b) => a.rank - b.rank || a.subRank - b.subRank || a.label.localeCompare(b.label))
+      .slice(0, MAX_JOIN_CONDITION_SUGGESTIONS);
+
+    return sorted.map(entry => {
+      const item = new vscode.CompletionItem(entry.label, vscode.CompletionItemKind.Snippet);
+      item.insertText = entry.label;
+      item.filterText = entry.label;
+      item.detail = 'Join condition';
+      item.sortText = `${entry.rank === 0 ? '0_0_' : '0_1_'}${entry.label}`;
+      if (range) {
+        item.range = range;
+      }
+      return item;
+    });
   }
 
   public getSqlKeywords(sortPrefix: string, range?: vscode.Range): vscode.CompletionItem[] {

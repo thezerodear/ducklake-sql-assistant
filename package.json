@@ -2,7 +2,7 @@
   "name": "ducklake-sql-assistant",
   "displayName": "DuckLake SQL Assistant",
   "description": "SQL highlighting, autocomplete, schema diagnostics, and typo quick fixes for DuckLake / DuckDB queries inside Python and Jupyter notebooks.",
-  "version": "0.4.10",
+  "version": "0.5.0",
   "author": "takdanai.mp",
   "publisher": "takdanai-mp",
   "license": "MIT",
@@ -148,10 +148,33 @@
         "command": "ducklake.toggleComment",
         "title": "DuckLake: Toggle SQL / Python Line Comment",
         "category": "DuckLake"
+      },
+      {
+        "command": "ducklake.searchCatalog",
+        "title": "DuckLake: Search Tables & Columns",
+        "category": "DuckLake",
+        "icon": "$(search)"
+      },
+      {
+        "command": "ducklake.copyColumns",
+        "title": "Copy All Column Names",
+        "category": "DuckLake",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "ducklake.insertSummarizeQuery",
+        "title": "Insert SUMMARIZE Query",
+        "category": "DuckLake",
+        "icon": "$(graph)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "ducklake.searchCatalog",
+          "when": "view == ducklakeCatalogView",
+          "group": "navigation@0"
+        },
         {
           "command": "ducklake.addDatabase",
           "when": "view == ducklakeCatalogView",
@@ -218,6 +241,26 @@
           "command": "ducklake.copyName",
           "when": "view == ducklakeCatalogView",
           "group": "inline"
+        },
+        {
+          "command": "ducklake.insertSelectQuery",
+          "when": "view == ducklakeCatalogView && (viewItem == table || viewItem == view)",
+          "group": "2_query@1"
+        },
+        {
+          "command": "ducklake.insertSummarizeQuery",
+          "when": "view == ducklakeCatalogView && (viewItem == table || viewItem == view)",
+          "group": "2_query@2"
+        },
+        {
+          "command": "ducklake.copyColumns",
+          "when": "view == ducklakeCatalogView && (viewItem == table || viewItem == view)",
+          "group": "2_query@3"
+        },
+        {
+          "command": "ducklake.copyName",
+          "when": "view == ducklakeCatalogView",
+          "group": "2_query@4"
         }
       ]
     },
@@ -236,6 +279,11 @@
         "key": "ctrl+/",
         "mac": "cmd+/",
         "when": "editorTextFocus && !editorReadonly && (editorLangId == python || notebookEditorFocused)"
+      },
+      {
+        "command": "ducklake.searchCatalog",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d"
       }
     ],
     "configurationDefaults": {
@@ -416,7 +464,7 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "node --test test/qol_improvements.test.js test/diagnostics.test.js"
+    "test": "node --test test/qol_improvements.test.js test/diagnostics.test.js test/qol_v050_completion.test.js test/qol_v050_function_help.test.js test/qol_v050_code_actions.test.js test/qol_v050_lead.test.js"
   },
   "dependencies": {
     "pg": "^8.12.0"

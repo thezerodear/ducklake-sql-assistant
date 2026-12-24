@@ -415,13 +415,15 @@ export class SqlValidator implements ISqlValidator {
           diagnostics.push({
             range: this.toDocRange(document, sqlBlock.startOffset, token.start, token.end),
             message: 'Trailing comma at end of query',
-            severity: vscode.DiagnosticSeverity.Error
+            severity: vscode.DiagnosticSeverity.Error,
+            code: 'ducklake.trailingComma'
           });
         } else if (nextToken.type === 'RPAREN') {
           diagnostics.push({
             range: this.toDocRange(document, sqlBlock.startOffset, token.start, token.end),
             message: "Trailing comma before ')'",
-            severity: vscode.DiagnosticSeverity.Error
+            severity: vscode.DiagnosticSeverity.Error,
+            code: 'ducklake.trailingComma'
           });
         } else if (nextToken.type === 'KEYWORD') {
           const kw = nextToken.text.toUpperCase();
@@ -437,7 +439,8 @@ export class SqlValidator implements ISqlValidator {
             diagnostics.push({
               range: this.toDocRange(document, sqlBlock.startOffset, token.start, token.end),
               message: `Trailing comma before '${label}'`,
-              severity: vscode.DiagnosticSeverity.Error
+              severity: vscode.DiagnosticSeverity.Error,
+              code: 'ducklake.trailingComma'
             });
           }
         }

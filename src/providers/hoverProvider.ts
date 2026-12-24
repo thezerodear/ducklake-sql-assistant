@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { SchemaManager } from '../catalog/schemaManager';
 import { SqlDetector } from '../parser/sqlDetector';
 import { SqlContextAnalyzer } from '../parser/sqlContext';
+import { buildDocUrl, getFunctionDefinitions } from './functionHelp';
 
 export class DuckLakeHoverProvider implements vscode.HoverProvider {
   private schemaManager: SchemaManager;
@@ -94,6 +95,38 @@ export class DuckLakeHoverProvider implements vscode.HoverProvider {
           }
           if (col.comment) {
             md.appendMarkdown(`- **Description:** ${col.comment}\n`);
+          }
+          return new vscode.Hover(md, wordRange);
+        }
+      }
+    }
+
+    // 4. Fallback: DuckDB built-in function hover (only when next non-whitespace char is '(')
+    if (!word.includes('.')) {
+      const docText = document.getText();
+      let nextIdx = document.offsetAt(wordRange.end);
+      while (nextIdx < sqlDetection.endOffset && /\s/.test(docText[nextIdx])) {
+        nextIdx++;
+      }
+      if (nextIdx < sqlDetection.endOffset && docText[nextIdx] === '(') {
+        const defs = getFunctionDefinitions(word);
+        if (defs.length > 0) {
+          const md = new vscode.MarkdownString();
+          md.appendMarkdown(`### ƒ ${defs[0].name}\n\n`);
+          for (let idx = 0; idx < defs.length; idx++) {
+            const def = defs[idx];
+            if (idx > 0) {
+              md.appendMarkdown(`\n`);
+            }
+            md.appendMarkdown(`\`\`\`sql\n${def.signature}\n\`\`\`\n\n`);
+            md.appendMarkdown(`- **Category:** \`${def.category}\`\n`);
+            if (def.aliasOf) {
+              md.appendMarkdown(`- Alias of \`${def.aliasOf}\`\n`);
+            }
+            if (def.tableFunction) {
+              md.appendMarkdown(`- **Table function** (use in \`FROM\` clause)\n`);
+            }
+            md.appendMarkdown(`- [DuckDB 2.0 Documentation](${buildDocUrl(def)})\n`);
           }
           return new vscode.Hover(md, wordRange);
         }

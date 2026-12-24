@@ -12,10 +12,23 @@ import { execFile } from 'child_process';
 import { toggleCommentCommand } from './commands/commentCommand';
 import { SqlDiagnosticsManager } from './diagnostics/diagnosticsManager';
 import { DuckLakeDiagnosticsCodeActionProvider } from './providers/diagnosticsCodeActionProvider';
+import {
+  DuckLakeSignatureHelpProvider,
+  SIGNATURE_TRIGGER_CHARACTERS,
+  SIGNATURE_RETRIGGER_CHARACTERS
+} from './providers/signatureHelpProvider';
+import {
+  searchCatalogCommand,
+  insertTableQuery,
+  buildSelectInsertion,
+  buildSummarizeInsertion,
+  formatColumnList
+} from './commands/catalogCommands';
 
-// Registered completion trigger characters: delimiters and alphanumeric typing (excluding newline and space)
+// Registered completion trigger characters: delimiters and alphanumeric typing.
+// Deliberately excludes newline, space, '*' (SELECT * / multiplication) and '!' (!=) to avoid noisy popups.
 export const TRIGGER_CHARACTERS = [
-  '.', ',', '(', '"', "'", '`', '_', '~', '!', '*',
+  '.', ',', '(', '"', "'", '`', '_', '~',
   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
   'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
@@ -61,11 +74,21 @@ export function activate(context: vscode.ExtensionContext) {
     new DuckLakeHoverProvider(schemaManager)
   );
 
+  // Register Signature Help Provider for DuckDB 2.0 function parameter hints
+  const signatureHelpProvider = vscode.languages.registerSignatureHelpProvider(
+    pythonSelectors,
+    new DuckLakeSignatureHelpProvider(schemaManager),
+    {
+      triggerCharacters: SIGNATURE_TRIGGER_CHARACTERS,
+      retriggerCharacters: SIGNATURE_RETRIGGER_CHARACTERS
+    }
+  );
+
   // Offer catalog-backed quick fixes for unknown tables and qualified columns.
   const diagnosticsCodeActionProvider = vscode.languages.registerCodeActionsProvider(
     pythonSelectors,
     new DuckLakeDiagnosticsCodeActionProvider(schemaManager),
-    { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
+    { providedCodeActionKinds: DuckLakeDiagnosticsCodeActionProvider.providedCodeActionKinds }
   );
 
   // Commands
@@ -172,19 +195,35 @@ con.sql("SHOW TABLES;").show()
 
   const insertSelectCommand = vscode.commands.registerCommand(
     'ducklake.insertSelectQuery',
-    (item: CatalogTreeItem) => {
+    async (item: CatalogTreeItem) => {
       const tableName = item?.metadata?.table?.fullName || item?.metadata?.table?.name || item?.label;
       if (!tableName) return;
-
-      const editor = vscode.window.activeTextEditor;
-      if (editor) {
-        editor.insertSnippet(
-          new vscode.SnippetString(`con.sql("""\n    SELECT * FROM ${tableName} LIMIT 10;\n""").show()\n`)
-        );
-      } else {
-        vscode.window.showInformationMessage(`DuckLake: Generated snippet for "${tableName}". Open a Python or Notebook editor to insert queries.`);
-      }
+      await insertTableQuery(schemaManager, tableName, buildSelectInsertion);
     }
+  );
+
+  const insertSummarizeCommand = vscode.commands.registerCommand(
+    'ducklake.insertSummarizeQuery',
+    async (item: CatalogTreeItem) => {
+      const tableName = item?.metadata?.table?.fullName || item?.metadata?.table?.name || item?.label;
+      if (!tableName) return;
+      await insertTableQuery(schemaManager, tableName, buildSummarizeInsertion);
+    }
+  );
+
+  const copyColumnsCommand = vscode.commands.registerCommand(
+    'ducklake.copyColumns',
+    async (item: CatalogTreeItem) => {
+      const table = item?.metadata?.table;
+      if (!table) return;
+      await vscode.env.clipboard.writeText(formatColumnList(table));
+      vscode.window.showInformationMessage(`DuckLake: Copied ${table.columns.length} column names of "${table.name}".`);
+    }
+  );
+
+  const searchCatalogCommandRegistration = vscode.commands.registerCommand(
+    'ducklake.searchCatalog',
+    () => searchCatalogCommand(schemaManager)
   );
 
   const insertColumnNameCommand = vscode.commands.registerCommand(
@@ -384,6 +423,7 @@ con.sql("SHOW TABLES;").show()
     treeView,
     completionProvider,
     hoverProvider,
+    signatureHelpProvider,
     diagnosticsCodeActionProvider,
     toggleCommentCommandRegistration,
     refreshCommand,
@@ -394,6 +434,9 @@ con.sql("SHOW TABLES;").show()
     copyConnectCodeCommand,
     showMenuCommand,
     insertSelectCommand,
+    insertSummarizeCommand,
+    copyColumnsCommand,
+    searchCatalogCommandRegistration,
     insertColumnNameCommand,
     copyNameCommand,
     createMockDbCommand,

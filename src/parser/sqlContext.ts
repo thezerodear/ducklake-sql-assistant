@@ -24,8 +24,10 @@ export class SqlContextAnalyzer {
     const { referencedTables, aliasMap } = this.extractTablesAndAliases(fullSql);
     const trimmedPrefix = sqlPrefix.trimEnd();
 
-    // 1. Check for Dot notation completion: "u." or "u.use" or "lake_users.em" or "ลูกค้า."
-    const dotMatch = trimmedPrefix.match(/([a-zA-Z0-9_"\u0E00-\u0E7F]+)\.([a-zA-Z0-9_"\u0E00-\u0E7F]*)$/);
+    // 1. Check for Dot notation completion: "u.", "u.use", "lake.main.", "main.users.", "\"My Schema\".tbl.", "ลูกค้า."
+    const dotIdent = '(?:"[^"]+"|`[^`]+`|[a-zA-Z0-9_\\u0E00-\\u0E7F]+)';
+    const dotRegex = new RegExp(`(${dotIdent}(?:\\.${dotIdent})*)\\.([a-zA-Z0-9_"\`\\u0E00-\\u0E7F]*)$`);
+    const dotMatch = trimmedPrefix.match(dotRegex);
     if (dotMatch) {
       const rawQualifier = dotMatch[1].replace(/["`]/g, '');
       const dotPrefix = dotMatch[2]?.replace(/["`]/g, '') || '';
@@ -61,8 +63,10 @@ export class SqlContextAnalyzer {
 
     // 4. Check for COLUMN context:
     // a) After SELECT, WHERE, ON, GROUP BY, ORDER BY, HAVING, AND, OR, or comma
-    if (/(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR|,)\s*$/i.test(prefixWithoutCurrentToken) ||
-        /(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR|,)\s+[a-zA-Z0-9_"\u0E00-\u0E7F]*$/i.test(trimmedPrefix)) {
+    const hasTrailingSpace = /\s$/.test(sqlPrefix);
+    const effectivePrefix = hasTrailingSpace ? `${trimmedPrefix} ` : trimmedPrefix;
+    if (/(?:\b(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR)|,)\s*$/i.test(prefixWithoutCurrentToken) ||
+        /(?:\b(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR)|,)\s+[a-zA-Z0-9_"\u0E00-\u0E7F]*$/i.test(effectivePrefix)) {
       return {
         contextType: SqlContextType.COLUMN,
         referencedTables,
@@ -116,11 +120,6 @@ export class SqlContextAnalyzer {
       aliasMap.set(simpleTable, simpleTable);
       if (rawTable !== simpleTable) {
         referencedTables.push(rawTable);
-        aliasMap.set(rawTable, simpleTable);
-        if (parts.length >= 2) {
-          const twoPart = parts.slice(-2).join('.');
-          aliasMap.set(twoPart, simpleTable);
-        }
       }
 
       const alias = (match[2] || match[3] || '').replace(/["`]/g, '');

@@ -254,11 +254,7 @@ export class DuckLakeTreeDataProvider implements vscode.TreeDataProvider<Catalog
           'viewsGroup',
           group.views.length > 0 ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
           { database: dbKey, schema: schemaName, extra: `${group.views.length}` }
-        ),
-        new CatalogTreeItem('Functions', 'functionsGroup', vscode.TreeItemCollapsibleState.Collapsed, {
-          database: dbKey,
-          schema: schemaName
-        })
+        )
       ];
     }
 
