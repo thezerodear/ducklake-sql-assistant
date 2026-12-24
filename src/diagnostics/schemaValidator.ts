@@ -257,6 +257,8 @@ export class SchemaValidator {
     const tables: ExtractedTableRef[] = [];
     const aliasMap = new Map<string, string>();
     const tableTokenIndices = new Set<number>();
+    const nonTableFromFunctions = new Set(['EXTRACT', 'TRIM', 'SUBSTRING', 'OVERLAY']);
+    const parenFuncStack: (string | null)[] = [];
     const len = tokens.length;
 
     let i = 0;
@@ -265,6 +267,13 @@ export class SchemaValidator {
       const kw = token.type === 'KEYWORD' ? token.text.toUpperCase() : '';
 
       if (kw === 'FROM' || kw === 'JOIN') {
+        if (kw === 'FROM') {
+          const enclosingFunc = parenFuncStack.length > 0 ? parenFuncStack[parenFuncStack.length - 1] : null;
+          if (enclosingFunc && nonTableFromFunctions.has(enclosingFunc)) {
+            i++;
+            continue;
+          }
+        }
         i++;
         while (i < len) {
           const next = tokens[i];
@@ -376,6 +385,15 @@ export class SchemaValidator {
           break;
         }
       } else {
+        if (token.type === 'LPAREN') {
+          const prev = i > 0 ? tokens[i - 1] : null;
+          const funcName = prev && (prev.type === 'IDENTIFIER' || prev.type === 'KEYWORD')
+            ? prev.text.toUpperCase()
+            : null;
+          parenFuncStack.push(funcName);
+        } else if (token.type === 'RPAREN' && parenFuncStack.length > 0) {
+          parenFuncStack.pop();
+        }
         i++;
       }
     }

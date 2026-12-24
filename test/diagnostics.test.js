@@ -1423,4 +1423,114 @@ WHERE id > 100
       manager.dispose();
     });
   });
+
+  describe('Tier 6: Python Docstrings & Function Suggestion False Positives', () => {
+    it('T6.1: Single-line typed def docstring is excluded (heuristic on and off)', () => {
+      const code = `def foo(x: int) -> pd.DataFrame:\n    """Select data from users where active -> returns df."""\n    return x\n`;
+      const doc = createMockDocument(code);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, true).length, 0);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, false).filter(b => b.quoteType.length === 3).length, 0);
+
+      const schemaMgr = createMockSchemaManager();
+      const manager = new SqlDiagnosticsManager(schemaMgr);
+      manager.validateDocument(doc);
+      assert.strictEqual(manager.getDiagnosticCollection().get(doc.uri).length, 0);
+      manager.dispose();
+    });
+
+    it('T6.2: Multi-line def (>300 chars) with multi-line return annotation is excluded', () => {
+      const longParams = Array.from({ length: 12 }, (_, idx) => `    param_${idx}: str = "value_${idx}",`).join('\n');
+      const code = `def load_report(\n${longParams}\n) -> tuple[\n    str,\n    int\n]:\n    """Select summary from users where status = 'ok' -> returns (msg, count)."""\n    return ("ok", 1)\n`;
+      assert.ok(code.indexOf('"""') > 300, 'Header must exceed 300 chars');
+      const doc = createMockDocument(code);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, true).length, 0);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, false).filter(b => b.quoteType.length === 3).length, 0);
+
+      const manager = new SqlDiagnosticsManager(createMockSchemaManager());
+      manager.validateDocument(doc);
+      assert.strictEqual(manager.getDiagnosticCollection().get(doc.uri).length, 0);
+      manager.dispose();
+    });
+
+    it('T6.3: Multi-line def with default string containing ")" and ":" plus trailing # comment', () => {
+      const code = `def parse(\n    sep: str = "a:b)",\n    flag: bool = True,\n) -> dict:  # returns parsed map\n    """Extract fields from raw text where key -> value."""\n    return {}\n`;
+      const doc = createMockDocument(code);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, true).length, 0);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, false).filter(b => b.quoteType.length === 3).length, 0);
+    });
+
+    it('T6.4: Raw/unicode docstrings, single-line def body docstring, PEP 695 generic, and multi-line class', () => {
+      const samples = [
+        `def a() -> str:\n    r"""Select path from c:\\new\\table."""\n    pass\n`,
+        `class B:\n    u"""Join records from users with orders."""\n    pass\n`,
+        `def foo() -> int: """Select from users."""\n`,
+        `def foo[T](x: T) -> T:\n    """From T -> T."""\n    return x\n`,
+        `class Loader(\n    Base,\n):\n    """Load from table where active."""\n    pass\n`,
+        `async def fetch(url: str) -> bytes:\n    """Fetch from endpoint -> bytes."""\n    return b""\n`
+      ];
+      for (const code of samples) {
+        const doc = createMockDocument(code);
+        assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, true).length, 0, `Expected 0 SQL blocks for:\n${code}`);
+        assert.strictEqual(SqlDetector.findAllSqlBlocks(doc, false).filter(b => b.quoteType.length === 3).length, 0, `Expected 0 triple-quoted SQL blocks (heuristic off) for:\n${code}`);
+      }
+    });
+
+    it('T6.5: Module-level docstring prose is excluded while explicit top-of-file SQL stays detected', () => {
+      const proseDoc = createMockDocument(`# header comment\n\n"""Helper utilities for loading data from DuckLake with retries -> dict."""\nimport duckdb\n`);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(proseDoc, true).length, 0);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(proseDoc, false).length, 0);
+
+      const sqlDoc = createMockDocument(`"""SELECT * FROM users"""`);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(sqlDoc, true).length, 1);
+
+      const commentSqlDoc = createMockDocument(`"""-- sql\nSELECT * FROM users"""`);
+      assert.strictEqual(SqlDetector.findAllSqlBlocks(commentSqlDoc, true).length, 1);
+    });
+
+    it('T6.6: Real SQL inside a def body still validates and emits expected diagnostics', () => {
+      const code = `def run(con):\n    """Load rows from nonexistent_doc_table -> df."""\n    query = """SELECT (id FROM users"""\n    return con.sql("""SELECT * FROM nonexistent_tbl""")\n`;
+      const doc = createMockDocument(code);
+      const manager = new SqlDiagnosticsManager(createMockSchemaManager());
+      manager.validateDocument(doc);
+      const diags = manager.getDiagnosticCollection().get(doc.uri);
+
+      const errors = diags.filter(d => d.severity === DiagnosticSeverity.Error);
+      const warnings = diags.filter(d => d.severity === DiagnosticSeverity.Warning);
+      assert.strictEqual(errors.length, 1, 'Expected unclosed paren error in query');
+      assert.strictEqual(warnings.length, 1, 'Expected warning only for nonexistent_tbl, not docstring');
+      assert.match(warnings[0].message, /nonexistent_tbl/);
+      manager.dispose();
+    });
+
+    it('T6.7: extract(year FROM ...) and trim(... FROM ...) emit zero false table warnings', () => {
+      const code = `con.sql("""SELECT extract(year FROM created_at), trim('x' FROM name) FROM users""")`;
+      const doc = createMockDocument(code);
+      const manager = new SqlDiagnosticsManager(createMockSchemaManager());
+      manager.validateDocument(doc);
+      const diags = manager.getDiagnosticCollection().get(doc.uri);
+      assert.strictEqual(diags.length, 0, `Expected 0 diagnostics, got: ${diags.map(d => d.message).join('; ')}`);
+      manager.dispose();
+    });
+
+    it('T6.8: regexp_extract and translate completion snippets produce zero diagnostics when expanded', () => {
+      const { DuckLakeCompletionProvider } = require('../dist/providers/completionProvider');
+      const schemaMgr = createMockSchemaManager();
+      const provider = new DuckLakeCompletionProvider(schemaMgr);
+      const colFns = provider.getDuckDBColumnFunctions('2_');
+      const expandSnippet = (s) => s.replace(/\$\{\d+:([^}]+)\}/g, '$1').replace(/\$\d+/g, '');
+
+      for (const fnName of ['regexp_extract', 'translate']) {
+        const item = colFns.find(i => String(i.label).toLowerCase() === fnName);
+        assert.ok(item, `Missing completion item for ${fnName}`);
+        const expanded = expandSnippet(item.insertText.value);
+        const code = `con.sql("""SELECT ${expanded} FROM users""")`;
+        const doc = createMockDocument(code);
+        const manager = new SqlDiagnosticsManager(schemaMgr);
+        manager.validateDocument(doc);
+        const diags = manager.getDiagnosticCollection().get(doc.uri);
+        assert.strictEqual(diags.length, 0, `Expected 0 diagnostics for ${fnName} (${expanded}), got: ${diags.map(d => d.message).join('; ')}`);
+        manager.dispose();
+      }
+    });
+  });
 });

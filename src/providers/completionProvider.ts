@@ -883,7 +883,7 @@ export class DuckLakeCompletionProvider implements vscode.CompletionItemProvider
       { name: 'concat_ws', snippet: "concat_ws('${1:separator}', ${2:value1}, ${3:value2})", detail: 'DuckDB Text: Concatenate with Separator', doc: 'Concatenates values using a separator.' },
       { name: 'replace', snippet: "replace(${1:string}, '${2:search}', '${3:replacement}')", detail: 'DuckDB Text: Replace', doc: 'Replaces occurrences of a substring.' },
       { name: 'regexp_matches', snippet: "regexp_matches(${1:string}, '${2:pattern}')", detail: 'DuckDB Text: Regular Expression Match', doc: 'Returns whether a string matches a regular expression.' },
-      { name: 'regexp_extract', snippet: "regexp_extract(${1:string}, '${2:pattern}', ${3:group})", detail: 'DuckDB Text: Regular Expression Extract', doc: 'Extracts a capture group from a regular expression match.' },
+      { name: 'regexp_extract', snippet: "regexp_extract(${1:string}, '${2:pattern}', ${3:group_index})", detail: 'DuckDB Text: Regular Expression Extract', doc: 'Extracts a capture group from a regular expression match.' },
       { name: 'regexp_replace', snippet: "regexp_replace(${1:string}, '${2:pattern}', '${3:replacement}')", detail: 'DuckDB Text: Regular Expression Replace', doc: 'Replaces regular expression matches in a string.' },
       { name: 'date_part', snippet: "date_part('${1:part}', ${2:date_or_timestamp})", detail: 'DuckDB Date: Extract Part', doc: 'Extracts a field such as year, month, or day from a date or timestamp.' },
       { name: 'date_diff', snippet: "date_diff('${1:part}', ${2:start_date}, ${3:end_date})", detail: 'DuckDB Date: Difference', doc: 'Counts date-part boundaries between two dates or timestamps.' },
@@ -1129,7 +1129,15 @@ function parameterSnippet(rawParameter: string, index: number): string {
   return `\${${index}:${typeOnly ? 'value' : placeholderName(candidate, index)}}`;
 }
 
+const CLAUSE_KEYWORD_PLACEHOLDERS = new Set([
+  'from', 'where', 'group', 'order', 'having', 'limit', 'offset',
+  'select', 'join', 'set', 'values', 'union', 'intersect', 'except'
+]);
+
 function placeholderName(value: string, index: number): string {
   const cleaned = value.replace(/\.\.\.$/, '').replace(/[^A-Za-z0-9_]/g, '');
-  return cleaned && !/^(?:any|expr|value)$/i.test(cleaned) ? cleaned : `value${index}`;
+  if (!cleaned || /^(?:any|expr|value)$/i.test(cleaned)) {
+    return `value${index}`;
+  }
+  return CLAUSE_KEYWORD_PLACEHOLDERS.has(cleaned.toLowerCase()) ? `${cleaned}_val` : cleaned;
 }

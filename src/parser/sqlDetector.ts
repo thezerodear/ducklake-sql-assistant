@@ -36,12 +36,12 @@ export class SqlDetector {
       return null;
     }
 
-    const { start, end, quoteType, prefixBeforeQuote } = stringRange;
+    const { start, end, quoteType, openPos } = stringRange;
     const content = text.slice(start, end);
     const contentUpToCursor = text.slice(start, cursorOffset);
 
     // Check if this string qualifies as SQL based on smart heuristics
-    const isSql = this.isSqlContent(content, prefixBeforeQuote, enableSmartHeuristic, quoteType);
+    const isSql = this.isSqlContent(content, text, openPos, enableSmartHeuristic, quoteType);
     if (!isSql) {
       return null;
     }
@@ -117,10 +117,8 @@ export class SqlDetector {
 
         const contentEnd = closePos !== -1 ? closePos : n;
         const content = text.slice(contentStart, contentEnd);
-        const searchStart = Math.max(0, openPos - 300);
-        const prefixBeforeQuote = text.slice(searchStart, openPos);
 
-        if (this.isSqlContent(content, prefixBeforeQuote, enableSmartHeuristic, quote)) {
+        if (this.isSqlContent(content, text, openPos, enableSmartHeuristic, quote)) {
           blocks.push({
             text: content,
             startOffset: contentStart,
@@ -162,10 +160,8 @@ export class SqlDetector {
 
         const contentEnd = closePos !== -1 ? closePos : n;
         const content = text.slice(contentStart, contentEnd);
-        const searchStart = Math.max(0, openPos - 300);
-        const prefixBeforeQuote = text.slice(searchStart, openPos);
 
-        if (this.isSqlContent(content, prefixBeforeQuote, enableSmartHeuristic, quote)) {
+        if (this.isSqlContent(content, text, openPos, enableSmartHeuristic, quote)) {
           blocks.push({
             text: content,
             startOffset: contentStart,
@@ -182,11 +178,17 @@ export class SqlDetector {
     return blocks;
   }
 
-  private static isSqlContent(content: string, prefixBeforeQuote: string, enableSmartHeuristic: boolean, quoteType: string): boolean {
-    // A Python function/class docstring is documentation, even when smart detection is disabled.
+  private static isSqlContent(
+    content: string,
+    text: string,
+    openPos: number,
+    enableSmartHeuristic: boolean,
+    quoteType: string
+  ): boolean {
+    // A Python function/class/module docstring is documentation, even when smart detection is disabled.
     // SQL blocks are normally assigned or passed to a database method; treating every
     // triple-quoted string as SQL makes ordinary docstrings produce schema warnings.
-    if (quoteType.length === 3 && this.isFunctionOrClassDocstring(prefixBeforeQuote)) {
+    if (quoteType.length === 3 && this.isDocstring(text, openPos, content)) {
       return false;
     }
 
@@ -194,6 +196,8 @@ export class SqlDetector {
       return true;
     }
 
+    const searchStart = Math.max(0, openPos - 300);
+    const prefixBeforeQuote = text.slice(searchStart, openPos);
     const trimmedPrefix = prefixBeforeQuote.trimEnd();
 
     // 1. Explicit comment --sql or /*sql*/
@@ -231,17 +235,146 @@ export class SqlDetector {
     return false;
   }
 
-  private static isFunctionOrClassDocstring(prefixBeforeQuote: string): boolean {
-    const precedingLines = prefixBeforeQuote.split(/\r?\n/);
-    while (precedingLines.length > 0) {
-      const line = precedingLines[precedingLines.length - 1].trim();
-      if (!line || line.startsWith('#')) {
-        precedingLines.pop();
+  private static stripStringPrefix(s: string): string {
+    return s.replace(/(^|[^A-Za-z0-9_\u0E00-\u0E7F])(?:fr|rf|br|rb|r|u|f|b)$/i, '$1');
+  }
+
+  private static stripPythonStringsAndComment(line: string): string {
+    let result = '';
+    const n = line.length;
+    let i = 0;
+
+    while (i < n) {
+      const ch = line[i];
+      if (ch === '#') {
+        break;
+      }
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        result += ' ';
+        i++;
+        while (i < n) {
+          if (line[i] === '\\') {
+            i += 2;
+            continue;
+          }
+          if (line[i] === quote) {
+            i++;
+            break;
+          }
+          result += ' ';
+          i++;
+        }
+        continue;
+      }
+      result += ch;
+      i++;
+    }
+
+    return result;
+  }
+
+  private static isDocstring(text: string, openPos: number, content: string): boolean {
+    const defOrClassRegex = /^(?:(?:async\s+)?def|class)\s+[\w\u0E00-\u0E7F]+/;
+    const lineStart = text.lastIndexOf('\n', openPos - 1) + 1;
+    const beforeOnLine = this.stripStringPrefix(text.slice(lineStart, openPos));
+
+    // Case A: single-line def/class + docstring on same line (e.g. def foo() -> int: """...""")
+    if (beforeOnLine.trim().length > 0) {
+      const cleaned = this.stripPythonStringsAndComment(beforeOnLine).trim();
+      return cleaned.endsWith(':') && defOrClassRegex.test(cleaned);
+    }
+
+    // Case B: docstring starts on its own line — scan backwards up to 120 lines
+    const precedingLines: string[] = [];
+    let scanEnd = lineStart;
+    if (scanEnd > 0 && text[scanEnd - 1] === '\n') {
+      scanEnd--;
+    }
+    if (scanEnd > 0 && text[scanEnd - 1] === '\r') {
+      scanEnd--;
+    }
+
+    let hitDocumentStart = lineStart === 0;
+    while (precedingLines.length < 120 && !hitDocumentStart) {
+      const prevNewline = text.lastIndexOf('\n', scanEnd - 1);
+      const curStart = prevNewline + 1;
+      let lineText = text.slice(curStart, scanEnd);
+      if (lineText.endsWith('\r')) {
+        lineText = lineText.slice(0, -1);
+      }
+      precedingLines.push(lineText);
+      if (prevNewline === -1) {
+        hitDocumentStart = true;
+      } else {
+        scanEnd = prevNewline;
+      }
+    }
+
+    // Skip blank lines and pure comment lines immediately above the docstring
+    let idx = 0;
+    while (idx < precedingLines.length) {
+      const trimmed = precedingLines[idx].trim();
+      if (!trimmed || trimmed.startsWith('#')) {
+        idx++;
+        continue;
+      }
+      break;
+    }
+
+    // Module docstring: only blank lines / comments above
+    if (idx >= precedingLines.length) {
+      if (!hitDocumentStart) {
+        return false;
+      }
+      return !this.SQL_COMMENT_REGEX.test(content) && !this.SQL_VERBS_REGEX.test(content);
+    }
+
+    // Function / class docstring (single-line or multi-line signature)
+    const headerEndCleaned = this.stripPythonStringsAndComment(precedingLines[idx]).trim();
+    if (!headerEndCleaned.endsWith(':')) {
+      return false;
+    }
+
+    let depth = 0;
+    const maxIdx = Math.min(precedingLines.length, idx + 100);
+    for (let k = idx; k < maxIdx; k++) {
+      const rawLine = precedingLines[k];
+      const trimmedRaw = rawLine.trim();
+      if (!trimmedRaw || trimmedRaw.startsWith('#')) {
         continue;
       }
 
-      return /^(?:async\s+)?def\s+[\w\u0E00-\u0E7F]+\s*\(.*\)\s*(?:->\s*.+)?\s*:\s*$/.test(line) ||
-        /^class\s+[\w\u0E00-\u0E7F]+(?:\s*\([^\n]*\))?\s*:\s*$/.test(line);
+      const cleanedLine = this.stripPythonStringsAndComment(rawLine);
+      for (let c = cleanedLine.length - 1; c >= 0; c--) {
+        const ch = cleanedLine[c];
+        if (ch === ')' || ch === ']' || ch === '}') {
+          depth++;
+        } else if (ch === '(' || ch === '[' || ch === '{') {
+          depth--;
+        }
+      }
+
+      if (depth <= 0) {
+        // Check if the previous non-empty non-comment line ends with '\' continuation
+        let prevIdx = k + 1;
+        while (prevIdx < precedingLines.length) {
+          const prevTrimmed = precedingLines[prevIdx].trim();
+          if (!prevTrimmed || prevTrimmed.startsWith('#')) {
+            prevIdx++;
+            continue;
+          }
+          break;
+        }
+        const continuedFromPrev =
+          prevIdx < precedingLines.length &&
+          precedingLines[prevIdx].trimEnd().endsWith('\\');
+        if (continuedFromPrev) {
+          continue;
+        }
+
+        return defOrClassRegex.test(cleanedLine.trim());
+      }
     }
 
     return false;
@@ -250,7 +383,7 @@ export class SqlDetector {
   private static findEnclosingString(
     text: string,
     offset: number
-  ): { start: number; end: number; quoteType: string; prefixBeforeQuote: string } | null {
+  ): { start: number; end: number; quoteType: string; openPos: number } | null {
     if (offset < 0 || offset > text.length) {
       return null;
     }
@@ -311,13 +444,11 @@ export class SqlDetector {
         const contentEnd = closePos !== -1 ? closePos : n;
 
         if (offset >= contentStart && offset <= contentEnd) {
-          const searchStart = Math.max(0, openPos - 300);
-          const prefixBeforeQuote = text.slice(searchStart, openPos);
           return {
             start: contentStart,
             end: contentEnd,
             quoteType: quote,
-            prefixBeforeQuote
+            openPos
           };
         }
 
@@ -360,13 +491,11 @@ export class SqlDetector {
         const contentEnd = closePos !== -1 ? closePos : n;
 
         if (offset >= contentStart && offset <= contentEnd) {
-          const searchStart = Math.max(0, openPos - 300);
-          const prefixBeforeQuote = text.slice(searchStart, openPos);
           return {
             start: contentStart,
             end: contentEnd,
             quoteType: quote,
-            prefixBeforeQuote
+            openPos
           };
         }
 
