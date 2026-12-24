@@ -119,7 +119,7 @@ describe('QoL v0.5.0 — Lead', () => {
 
   describe('package.json contributions', () => {
     const cmds = pkg.contributes.commands.map(c => c.command);
-    it('version is 0.5.0', () => assert.strictEqual(pkg.version, '0.5.0'));
+    it('version is 0.5.1', () => assert.strictEqual(pkg.version, '0.5.1'));
     it('registers new commands', () => {
       for (const c of ['ducklake.searchCatalog', 'ducklake.copyColumns', 'ducklake.insertSummarizeQuery']) {
         assert.ok(cmds.includes(c), c);

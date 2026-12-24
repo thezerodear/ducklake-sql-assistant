@@ -1360,4 +1360,67 @@ WHERE id > 100
       manager.dispose();
     });
   });
+
+  describe('Tier 5: DuckDB Arrow & Multi-char Operators', () => {
+    it('T5.1: Valid DuckDB lambdas produce zero syntax errors', () => {
+      const queries = [
+        `con.sql("""SELECT list_transform(arr, x -> x * 2) FROM users""")`,
+        `con.sql("""SELECT list_reduce(arr, (acc, x) -> acc + x) FROM users""")`,
+        `con.sql("""SELECT list_transform(arr, x -> -x) FROM users""")`,
+        `con.sql("""SELECT COLUMNS(c -> c LIKE '%_id') FROM users""")`
+      ];
+      const schemaMgr = createMockSchemaManager();
+      const manager = new SqlDiagnosticsManager(schemaMgr);
+
+      for (const code of queries) {
+        const doc = createMockDocument(code);
+        manager.validateDocument(doc);
+        const errors = manager.getDiagnosticCollection().get(doc.uri).filter(d => d.severity === DiagnosticSeverity.Error);
+        assert.strictEqual(errors.length, 0, `Expected 0 errors for ${code}, got: ${errors.map(e => e.message).join('; ')}`);
+      }
+      manager.dispose();
+    });
+
+    it('T5.2: Valid DuckDB JSON arrow operators produce zero syntax errors', () => {
+      const code = `con.sql("""SELECT payload -> '$.id', payload ->> '$.name', payload->'a'->>'b' FROM users""")`;
+      const doc = createMockDocument(code);
+      const schemaMgr = createMockSchemaManager();
+      const manager = new SqlDiagnosticsManager(schemaMgr);
+
+      manager.validateDocument(doc);
+      const errors = manager.getDiagnosticCollection().get(doc.uri).filter(d => d.severity === DiagnosticSeverity.Error);
+      assert.strictEqual(errors.length, 0, `Expected 0 errors, got: ${errors.map(e => e.message).join('; ')}`);
+      manager.dispose();
+    });
+
+    it('T5.3: Valid DuckDB //, **, <<, >> operators produce zero syntax errors', () => {
+      const code = `con.sql("""SELECT a // b, a ** 2, a << 1, a >> 1 FROM users""")`;
+      const doc = createMockDocument(code);
+      const schemaMgr = createMockSchemaManager();
+      const manager = new SqlDiagnosticsManager(schemaMgr);
+
+      manager.validateDocument(doc);
+      const errors = manager.getDiagnosticCollection().get(doc.uri).filter(d => d.severity === DiagnosticSeverity.Error);
+      assert.strictEqual(errors.length, 0, `Expected 0 errors, got: ${errors.map(e => e.message).join('; ')}`);
+      manager.dispose();
+    });
+
+    it('T5.4: Truly dangling -> and ->> operators still emit dangling operator errors', () => {
+      const cases = [
+        { code: `con.sql("""SELECT payload -> FROM users""")`, expected: "Dangling operator '->' missing operand" },
+        { code: `con.sql("""SELECT list_transform(arr, x -> ) FROM users""")`, expected: "Dangling operator '->' missing operand" },
+        { code: `con.sql("""SELECT payload ->>""")`, expected: "Dangling operator '->>' missing operand" }
+      ];
+      const schemaMgr = createMockSchemaManager();
+      const manager = new SqlDiagnosticsManager(schemaMgr);
+
+      for (const { code, expected } of cases) {
+        const doc = createMockDocument(code);
+        manager.validateDocument(doc);
+        const errors = manager.getDiagnosticCollection().get(doc.uri).filter(d => d.severity === DiagnosticSeverity.Error);
+        assert.ok(errors.some(e => e.message === expected), `Expected "${expected}" for ${code}, got: ${errors.map(e => e.message).join('; ')}`);
+      }
+      manager.dispose();
+    });
+  });
 });

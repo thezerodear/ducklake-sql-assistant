@@ -76,7 +76,8 @@ function isClauseBoundaryKeyword(token: SqlToken | null, followingToken: SqlToke
 
 const BINARY_OPERATORS = new Set([
   '=', '!=', '<>', '<', '>', '<=', '>=', '==',
-  'AND', 'OR', 'LIKE', 'ILIKE', 'IS', 'IN', '+', '-', '*', '/', '%', '||'
+  'AND', 'OR', 'LIKE', 'ILIKE', 'IS', 'IN', '+', '-', '*', '/', '%', '||',
+  '->>', '->', '//', '**', '<<', '>>'
 ]);
 
 export class SqlTokenizer {
@@ -263,12 +264,20 @@ export class SqlTokenizer {
       }
 
       // Multi-char operators
+      if (ch === '-' && pos + 2 < n && sql[pos + 1] === '>' && sql[pos + 2] === '>') {
+        tokens.push({ type: 'OPERATOR', text: '->>', start: pos, end: pos + 3 });
+        pos += 3;
+        continue;
+      }
       if (
         (ch === '!' && pos + 1 < n && sql[pos + 1] === '=') ||
-        (ch === '<' && pos + 1 < n && (sql[pos + 1] === '>' || sql[pos + 1] === '=')) ||
-        (ch === '>' && pos + 1 < n && sql[pos + 1] === '=') ||
+        (ch === '<' && pos + 1 < n && (sql[pos + 1] === '>' || sql[pos + 1] === '=' || sql[pos + 1] === '<')) ||
+        (ch === '>' && pos + 1 < n && (sql[pos + 1] === '=' || sql[pos + 1] === '>')) ||
         (ch === '=' && pos + 1 < n && sql[pos + 1] === '=') ||
-        (ch === '|' && pos + 1 < n && sql[pos + 1] === '|')
+        (ch === '|' && pos + 1 < n && sql[pos + 1] === '|') ||
+        (ch === '-' && pos + 1 < n && sql[pos + 1] === '>') ||
+        (ch === '/' && pos + 1 < n && sql[pos + 1] === '/') ||
+        (ch === '*' && pos + 1 < n && sql[pos + 1] === '*')
       ) {
         tokens.push({ type: 'OPERATOR', text: sql.slice(pos, pos + 2), start: pos, end: pos + 2 });
         pos += 2;
