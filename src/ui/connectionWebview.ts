@@ -196,6 +196,7 @@ export class DuckLakeConnectionWebview {
 
 # 1. Connect DuckDB
 con = duckdb.connect()
+con.execute("SET enable_progress_bar = false;")
 
 # 2. Install & load extensions
 ${extensionsLoad}

@@ -119,7 +119,7 @@ describe('QoL v0.5.0 — Lead', () => {
 
   describe('package.json contributions', () => {
     const cmds = pkg.contributes.commands.map(c => c.command);
-    it('version is 0.5.2', () => assert.strictEqual(pkg.version, '0.5.2'));
+    it('version is 0.5.3', () => assert.strictEqual(pkg.version, '0.5.3'));
     it('registers new commands', () => {
       for (const c of ['ducklake.searchCatalog', 'ducklake.copyColumns', 'ducklake.insertSummarizeQuery']) {
         assert.ok(cmds.includes(c), c);
@@ -147,6 +147,13 @@ describe('QoL v0.5.0 — Lead', () => {
       assert.ok(extSrc.includes('registerSignatureHelpProvider'));
       assert.ok(extSrc.includes('new DuckLakeSignatureHelpProvider(schemaManager)'));
       assert.ok(extSrc.includes('DuckLakeDiagnosticsCodeActionProvider.providedCodeActionKinds'));
+    });
+
+    it('Python connect code disables DuckDB progress bar in both generators', () => {
+      const extSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.ts'), 'utf8');
+      const webviewSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'connectionWebview.ts'), 'utf8');
+      assert.ok(extSrc.includes('con.execute("SET enable_progress_bar = false;")'));
+      assert.ok(webviewSrc.includes('con.execute("SET enable_progress_bar = false;")'));
     });
   });
 });
