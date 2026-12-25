@@ -269,7 +269,7 @@ export class SchemaValidator {
       if (kw === 'FROM' || kw === 'JOIN') {
         if (kw === 'FROM') {
           const enclosingFunc = parenFuncStack.length > 0 ? parenFuncStack[parenFuncStack.length - 1] : null;
-          if (enclosingFunc && nonTableFromFunctions.has(enclosingFunc)) {
+          if ((enclosingFunc && nonTableFromFunctions.has(enclosingFunc)) || this.isDistinctFromKeyword(tokens, i)) {
             i++;
             continue;
           }
@@ -399,6 +399,30 @@ export class SchemaValidator {
     }
 
     return { tables, aliasMap, tableTokenIndices };
+  }
+
+  private static isDistinctFromKeyword(tokens: SqlToken[], fromIndex: number): boolean {
+    if (fromIndex < 2) {
+      return false;
+    }
+    const prev1 = tokens[fromIndex - 1];
+    if (prev1.type !== 'KEYWORD' || prev1.text.toUpperCase() !== 'DISTINCT') {
+      return false;
+    }
+    const prev2 = tokens[fromIndex - 2];
+    if (prev2.type === 'KEYWORD' && prev2.text.toUpperCase() === 'IS') {
+      return true;
+    }
+    if (
+      fromIndex >= 3 &&
+      prev2.type === 'KEYWORD' &&
+      prev2.text.toUpperCase() === 'NOT' &&
+      tokens[fromIndex - 3].type === 'KEYWORD' &&
+      tokens[fromIndex - 3].text.toUpperCase() === 'IS'
+    ) {
+      return true;
+    }
+    return false;
   }
 
   private static extractQualifiedColumns(

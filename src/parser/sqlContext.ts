@@ -48,6 +48,19 @@ export class SqlContextAnalyzer {
 
     const prefixWithoutCurrentToken = trimmedPrefix.slice(0, trimmedPrefix.length - (lastWordMatch ? lastWordMatch[1].length : 0)).trimEnd();
     const upperPrefix = prefixWithoutCurrentToken.toUpperCase();
+    const hasTrailingSpace = /\s$/.test(sqlPrefix);
+    const effectivePrefix = hasTrailingSpace ? `${trimmedPrefix} ` : trimmedPrefix;
+
+    // 2b. IS [NOT] DISTINCT FROM expects a value/column expression, not a table name
+    if (/\bIS(?:\s+NOT)?\s+DISTINCT\s+FROM$/i.test(upperPrefix) ||
+        /\bIS(?:\s+NOT)?\s+DISTINCT\s+FROM\s+[a-zA-Z0-9_"\u0E00-\u0E7F]*$/i.test(effectivePrefix)) {
+      return {
+        contextType: SqlContextType.COLUMN,
+        referencedTables,
+        aliasMap,
+        currentToken
+      };
+    }
 
     // 3. Check for TABLE context (after FROM, JOIN, INTO, TABLE, etc.)
     for (const kw of this.TABLE_KEYWORDS) {
@@ -63,8 +76,6 @@ export class SqlContextAnalyzer {
 
     // 4. Check for COLUMN context:
     // a) After SELECT, WHERE, ON, GROUP BY, ORDER BY, HAVING, AND, OR, or comma
-    const hasTrailingSpace = /\s$/.test(sqlPrefix);
-    const effectivePrefix = hasTrailingSpace ? `${trimmedPrefix} ` : trimmedPrefix;
     if (/(?:\b(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR)|,)\s*$/i.test(prefixWithoutCurrentToken) ||
         /(?:\b(?:SELECT|WHERE|ON|GROUP\s+BY|ORDER\s+BY|HAVING|AND|OR)|,)\s+[a-zA-Z0-9_"\u0E00-\u0E7F]*$/i.test(effectivePrefix)) {
       return {
@@ -112,6 +123,11 @@ export class SqlContextAnalyzer {
     let match: RegExpExecArray | null;
 
     while ((match = fromJoinRegex.exec(sql)) !== null) {
+      // Skip "IS [NOT] DISTINCT FROM <expr>" so the right-hand operand isn't treated as a table
+      if (/^FROM\b/i.test(match[0]) && /\bIS(?:\s+NOT)?\s+DISTINCT\s+$/i.test(sql.slice(0, match.index))) {
+        continue;
+      }
+
       const rawTable = match[1].replace(/["`]/g, '').toLowerCase();
       const parts = rawTable.split('.');
       const simpleTable = parts[parts.length - 1];

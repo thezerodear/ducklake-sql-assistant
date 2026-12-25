@@ -1532,5 +1532,61 @@ WHERE id > 100
         manager.dispose();
       }
     });
+
+    it('T6.9: IS [NOT] DISTINCT FROM operands emit zero errors and zero false table warnings', () => {
+      const queries = [
+        `con.sql("""SELECT * FROM users a JOIN orders b ON a.id IS DISTINCT FROM b.user_id""")`,
+        `con.sql("""SELECT * FROM users a JOIN orders b ON a.id IS NOT DISTINCT FROM b.user_id""")`,
+        `con.sql("""SELECT * FROM users a WHERE a.id IS DISTINCT FROM 10""")`,
+        `con.sql("""SELECT * FROM users a WHERE a.id IS NOT DISTINCT FROM NULL""")`,
+        `con.sql("""SELECT * FROM users a WHERE a.id IS DISTINCT FROM email""")`
+      ];
+      const manager = new SqlDiagnosticsManager(createMockSchemaManager());
+      for (const code of queries) {
+        const doc = createMockDocument(code);
+        manager.validateDocument(doc);
+        const diags = manager.getDiagnosticCollection().get(doc.uri);
+        assert.strictEqual(diags.length, 0, `Expected 0 diagnostics for ${code}, got: ${diags.map(d => d.message).join('; ')}`);
+      }
+      manager.dispose();
+    });
+
+    it('T6.10: IS DISTINCT FROM still validates the RHS qualified column against the table schema', () => {
+      const code = `con.sql("""SELECT * FROM users a JOIN orders b ON a.id IS DISTINCT FROM b.nonexistent_col""")`;
+      const doc = createMockDocument(code);
+      const manager = new SqlDiagnosticsManager(createMockSchemaManager());
+      manager.validateDocument(doc);
+      const diags = manager.getDiagnosticCollection().get(doc.uri);
+      const errors = diags.filter(d => d.severity === DiagnosticSeverity.Error);
+      const warnings = diags.filter(d => d.severity === DiagnosticSeverity.Warning);
+
+      assert.strictEqual(errors.length, 0);
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0].message, /column 'nonexistent_col' does not exist on table 'orders'/i);
+      manager.dispose();
+    });
+
+    it('T6.11: SqlContextAnalyzer skips IS [NOT] DISTINCT FROM in referencedTables and returns COLUMN context', () => {
+      const { SqlContextAnalyzer, SqlContextType } = require('../dist/parser/sqlContext');
+      const fullDistinct = 'SELECT a.id FROM users a JOIN orders b ON a.id IS DISTINCT FROM b.user_id';
+      const refs1 = SqlContextAnalyzer.analyze('SELECT a.', fullDistinct).referencedTables;
+      assert.ok(!refs1.includes('b.user_id') && !refs1.includes('user_id'), `Unexpected refs: ${refs1}`);
+
+      const fullNotDistinct = 'SELECT a.id FROM users a JOIN orders b ON a.id IS NOT DISTINCT FROM b.user_id';
+      const refs2 = SqlContextAnalyzer.analyze('SELECT a.', fullNotDistinct).referencedTables;
+      assert.ok(!refs2.includes('b.user_id') && !refs2.includes('user_id'), `Unexpected refs: ${refs2}`);
+
+      const ctx1 = SqlContextAnalyzer.analyze(
+        'SELECT * FROM users a WHERE a.id IS DISTINCT FROM ',
+        'SELECT * FROM users a WHERE a.id IS DISTINCT FROM '
+      );
+      assert.strictEqual(ctx1.contextType, SqlContextType.COLUMN);
+
+      const ctx2 = SqlContextAnalyzer.analyze(
+        'SELECT * FROM users a WHERE a.id IS NOT DISTINCT FROM b',
+        'SELECT * FROM users a WHERE a.id IS NOT DISTINCT FROM b'
+      );
+      assert.strictEqual(ctx2.contextType, SqlContextType.COLUMN);
+    });
   });
 });

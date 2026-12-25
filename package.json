@@ -2,7 +2,7 @@
   "name": "ducklake-sql-assistant",
   "displayName": "DuckLake SQL Assistant",
   "description": "SQL highlighting, autocomplete, schema diagnostics, and typo quick fixes for DuckLake / DuckDB queries inside Python and Jupyter notebooks.",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "author": "takdanai.mp",
   "publisher": "takdanai-mp",
   "license": "MIT",
